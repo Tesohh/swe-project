@@ -11,8 +11,7 @@ class EntryPayload(BaseModel):
     song_id: int
     state: str  # requested, queued, playing, paused or played
     position: int | None  # None for requested and played entries
-    added_by: int | None
-    added_by_name: str | None
+    added_by: str | None  # guest session id of the requester
     played_at: str | None  # ISO 8601
     score: int  # sum of the votes
     my_vote: int | None  # 1, -1, or None if the caller did not vote

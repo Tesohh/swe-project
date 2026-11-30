@@ -2,7 +2,6 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
-from common.auth import CurrentUser
 from sqlmodel import Session
 
 import src.db
@@ -37,10 +36,10 @@ def test_parallel_moves_keep_dense_order(client, services):
     check_invariants(room)
 
 
-def test_parallel_votes_count_once_per_user(client, services):
+def test_parallel_votes_count_once_per_guest(client, services):
     room = create_room(client)
     entry = add_requested(client, room, 1, GUEST)
-    users = [CurrentUser(id=100 + n) for n in range(10)]
+    users = [f"guest-{100 + n}" for n in range(10)]
 
     with ThreadPoolExecutor(max_workers=10) as pool:
         list(pool.map(lambda user: _in_session(order.set_vote, room, entry, user, 1), users * 2))

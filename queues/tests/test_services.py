@@ -6,7 +6,7 @@ from sqlmodel import select
 
 from src.models import QueueItem, Room, Vote
 from tests.conftest import GUEST, HOST, OTHER, song_url
-from tests.helpers import add_requested, as_user, create_room, request_song
+from tests.helpers import add_requested, as_user, create_room, guest_id_of, request_song
 
 
 @pytest.fixture
@@ -44,15 +44,6 @@ def test_missing_song_in_queue_read_is_502(client, room, services):
     assert client.get(f"/room/{room}/queue").status_code == 502
 
 
-def test_auth_down_keeps_queue_without_names(client, room, services):
-    add_requested(client, room, 1)
-    services["names"].mock(side_effect=httpx.ConnectError("down"))
-    as_user(client, GUEST)
-    response = client.get(f"/room/{room}/queue")
-    assert response.status_code == 200
-    assert response.json()["pending"][0]["added_by_name"] is None
-
-
 def test_song_lookup_sends_unique_ids(client, room, services):
     add_requested(client, room, 2)
     add_requested(client, room, 1)
@@ -70,7 +61,6 @@ def test_delete_user_data(client, services, session, published):
     add_requested(client, own_room, 1, user=GUEST)
 
     other_room = create_room(client, "other", host=HOST)
-    entry = add_requested(client, other_room, 2, user=OTHER)
     add_requested(client, other_room, 3, user=GUEST)  # stays
 
     response = client.delete(f"/internal/users/{OTHER}")
@@ -80,9 +70,7 @@ def test_delete_user_data(client, services, session, published):
     session.expire_all()
     assert session.get(Room, own_room) is None
     assert session.exec(select(QueueItem).where(QueueItem.room_id == own_room)).all() == []
-    assert session.exec(select(Vote).where(Vote.user_id == OTHER)).all() == []
-    assert session.get(QueueItem, entry).added_by is None
-    assert len(session.exec(select(Vote).where(Vote.user_id == GUEST)).all()) == 1
+    assert len(session.exec(select(Vote).where(Vote.guest_id == guest_id_of(GUEST))).all()) == 1
     assert (own_room, {"topic": "room", "type": "deleted"}) in published
 
 

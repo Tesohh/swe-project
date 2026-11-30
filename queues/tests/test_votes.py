@@ -1,5 +1,6 @@
 import pytest
 
+from src.guest import GUEST_COOKIE
 from tests.conftest import GUEST, HOST, OTHER
 from tests.helpers import add_requested, as_user, create_room
 
@@ -67,9 +68,12 @@ def test_bad_direction_is_422(client, room, entry):
     assert vote(client, room, entry, OTHER, "sideways").status_code == 422
 
 
-def test_vote_needs_login(client, room, entry):
+def test_vote_without_login_uses_guest_cookie(client, room, entry):
     client.cookies.clear()
-    assert client.put(f"/room/{room}/queue/vote/{entry}").status_code == 403
+    body = client.put(f"/room/{room}/queue/vote/{entry}").json()["entry"]
+    assert body["my_vote"] == 1
+    assert body["score"] == 2
+    assert client.cookies.get(GUEST_COOKIE)
 
 
 def test_vote_unknown_entry_is_404(client, room, entry):
