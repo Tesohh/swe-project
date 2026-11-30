@@ -12,9 +12,9 @@ def test_create_and_get(host):
     assert room == {"id": room_id, "name": name, "user_id": host.id, "description": "beach party", "is_password_protected": False}
 
 
-def test_mine_lists_only_own_rooms(host, guest):
+def test_mine_lists_only_own_rooms(host, make_user):
     own = {host.create_room(), host.create_room()}
-    guest.create_room()
+    make_user().create_room()
     assert {room["id"] for room in host.client.get("/api/room/mine").json()} == own
 
 
@@ -23,10 +23,10 @@ def test_create_needs_login():
         assert client.post("/api/room/create", json={"name": unique("room")}).status_code == 403
 
 
-def test_duplicate_name_is_409(host, guest):
+def test_duplicate_name_is_409(host, make_user):
     name = unique("room")
     host.create_room(name)
-    assert guest.client.post("/api/room/create", json={"name": name}).status_code == 409
+    assert make_user().client.post("/api/room/create", json={"name": name}).status_code == 409
 
 
 def test_password_protected(host):
@@ -46,10 +46,11 @@ def test_edit(host):
     assert (room["name"], room["description"]) == (new_name, "new")
 
 
-def test_only_host_edits_and_deletes(host, guest):
+def test_only_host_edits_and_deletes(host, make_user):
     room_id = host.create_room()
-    assert guest.client.put(f"/api/room/edit/{room_id}", json={"name": unique("x")}).status_code == 403
-    assert guest.client.delete(f"/api/room/delete/{room_id}").status_code == 403
+    other = make_user()
+    assert other.client.put(f"/api/room/edit/{room_id}", json={"name": unique("x")}).status_code == 403
+    assert other.client.delete(f"/api/room/delete/{room_id}").status_code == 403
 
 
 def test_delete(host):

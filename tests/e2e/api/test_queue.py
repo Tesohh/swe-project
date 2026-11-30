@@ -22,11 +22,12 @@ def test_request_shows_song_and_user(host, guest):
     assert entry["position"] is None
     assert entry["score"] == 1
     assert entry["my_vote"] == 1
-    # song data comes from the songs service, the name from the auth service
+    # song data comes from the songs service
     assert entry["song"]["source_url"] == media_url(1)
     assert entry["song"]["title"] == "tone-1"
-    assert entry["added_by"] == guest.id
-    assert entry["added_by_name"] == guest.name
+    # a guest has no account: the queues service gives it a session cookie
+    assert guest.guest_id
+    assert entry["added_by"] == guest.guest_id
 
     queue = host.queue(room_id)
     assert [e["id"] for e in queue["pending"]] == [entry["id"]]
@@ -51,8 +52,9 @@ def test_accept_puts_entries_in_order(host, guest):
     assert queue["pending"] == []
 
 
-def test_host_only_actions(host, guest):
+def test_host_only_actions(host, guest, make_user):
     room_id, ids = queued_room(host, guest, [1])
+    other = make_user()
     for method, path in [
         ("PUT", f"/api/room/{room_id}/queue/temp_accept/{ids[0]}"),
         ("PUT", f"/api/room/{room_id}/queue/next"),
@@ -60,7 +62,9 @@ def test_host_only_actions(host, guest):
         ("PUT", f"/api/room/{room_id}/queue/ban/1"),
         ("DELETE", f"/api/room/{room_id}/queue/item/{ids[0]}"),
     ]:
+        # a guest has no login, another user is not the host
         assert guest.client.request(method, path).status_code == 403, path
+        assert other.client.request(method, path).status_code == 403, path
 
 
 def test_player_next_toggle_prev(host, guest):

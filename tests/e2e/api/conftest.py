@@ -14,6 +14,7 @@ import pytest
 
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8080")
 TOKEN_COOKIE = "jwt-token"
+GUEST_COOKIE = "guest-session"
 PASSWORD = "e2e-password"
 STARTUP_SECONDS = 180
 # a song request downloads the file, so it can take long
@@ -48,20 +49,30 @@ def stack_ready() -> None:
     pytest.fail(f"stack not ready after {STARTUP_SECONDS}s: {last}")
 
 
-class User:
-    """A signed up and logged in user, with an httpx client that sends its token."""
+class Client:
+    """A browser-like caller: an httpx client that keeps the auth and guest cookies.
 
-    def __init__(self, name: str, client: httpx.Client):
-        self.name = name
-        self.client = client
-        self.id: int = client.get("/api/auth/me").raise_for_status().json()["id"]
+    Both cookies are Secure, so httpx does not send them back over http. The client sends them by hand.
+    """
+
+    def __init__(self):
+        self.cookies: dict[str, str] = {}
+        self.client = anonymous()
+        self.client.event_hooks["response"].append(self._keep_cookies)
+
+    def _keep_cookies(self, response: httpx.Response) -> None:
+        for name in (TOKEN_COOKIE, GUEST_COOKIE):
+            value = response.cookies.get(name)
+            if value:
+                self.cookies[name] = value
+        self.client.headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+
+    @property
+    def guest_id(self) -> str | None:
+        """Guest session id that the queues service gave this caller."""
+        return self.cookies.get(GUEST_COOKIE)
 
     # short names for the calls the tests make often
-
-    def create_room(self, name: str | None = None, **body) -> int:
-        response = self.client.post("/api/room/create", json={"name": name or unique("room"), **body})
-        assert response.status_code == 201, response.text
-        return response.json()["room_id"]
 
     def request(self, room_id: int, n: int) -> httpx.Response:
         return self.client.post(f"/api/room/{room_id}/queue/request", json={"query": media_url(n)})
@@ -71,15 +82,35 @@ class User:
         assert response.status_code == 201, response.text
         return response.json()["entry"]
 
-    def accept(self, room_id: int, entry_id: int) -> dict:
-        response = self.client.put(f"/api/room/{room_id}/queue/temp_accept/{entry_id}")
-        assert response.status_code == 200, response.text
-        return response.json()["entry"]
+    def vote(self, room_id: int, entry_id: int, direction: str = "up") -> httpx.Response:
+        return self.client.put(f"/api/room/{room_id}/queue/vote/{entry_id}", params={"direction": direction})
 
     def queue(self, room_id: int) -> dict:
         response = self.client.get(f"/api/room/{room_id}/queue")
         assert response.status_code == 200, response.text
         return response.json()
+
+
+class User(Client):
+    """A signed up and logged in user, who can host rooms."""
+
+    def __init__(self, name: str, password: str = PASSWORD):
+        super().__init__()
+        self.name = name
+        response = self.client.post("/api/auth/token", data={"username": name, "password": password})
+        assert response.status_code == 200, response.text
+        assert TOKEN_COOKIE in self.cookies, "login did not set the token cookie"
+        self.id: int = self.client.get("/api/auth/me").raise_for_status().json()["id"]
+
+    def create_room(self, name: str | None = None, **body) -> int:
+        response = self.client.post("/api/room/create", json={"name": name or unique("room"), **body})
+        assert response.status_code == 201, response.text
+        return response.json()["room_id"]
+
+    def accept(self, room_id: int, entry_id: int) -> dict:
+        response = self.client.put(f"/api/room/{room_id}/queue/temp_accept/{entry_id}")
+        assert response.status_code == 200, response.text
+        return response.json()["entry"]
 
 
 def anonymous() -> httpx.Client:
@@ -92,36 +123,37 @@ def signup(name: str, password: str = PASSWORD) -> httpx.Response:
         return client.post("/api/auth/signup", json={"username": name, "password": password})
 
 
-def login(name: str, password: str = PASSWORD) -> httpx.Client:
-    """Client that sends the token cookie of name.
-
-    The cookie is Secure, so httpx does not send it back over http. The client sets it by hand.
-    """
-    client = anonymous()
-    response = client.post("/api/auth/token", data={"username": name, "password": password})
-    assert response.status_code == 200, response.text
-    token = response.cookies.get(TOKEN_COOKIE)
-    assert token, "login did not set the token cookie"
-    client.headers["Cookie"] = f"{TOKEN_COOKIE}={token}"
-    return client
-
-
 @pytest.fixture
 def make_user() -> Iterator:
     """make_user() signs up and logs in a new user."""
-    clients: list[httpx.Client] = []
+    callers: list[Client] = []
 
     def _make(prefix: str = "user") -> User:
         name = unique(prefix)
         response = signup(name)
         assert response.status_code == 200, response.text
-        client = login(name)
-        clients.append(client)
-        return User(name, client)
+        user = User(name)
+        callers.append(user)
+        return user
 
     yield _make
-    for client in clients:
-        client.close()
+    for caller in callers:
+        caller.client.close()
+
+
+@pytest.fixture
+def make_guest() -> Iterator:
+    """make_guest() is a new caller with no account, as a phone that scans the QR code."""
+    callers: list[Client] = []
+
+    def _make() -> Client:
+        caller = Client()
+        callers.append(caller)
+        return caller
+
+    yield _make
+    for caller in callers:
+        caller.client.close()
 
 
 @pytest.fixture
@@ -130,5 +162,5 @@ def host(make_user) -> User:
 
 
 @pytest.fixture
-def guest(make_user) -> User:
-    return make_user("guest")
+def guest(make_guest) -> Client:
+    return make_guest()

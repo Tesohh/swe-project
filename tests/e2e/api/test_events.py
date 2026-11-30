@@ -54,7 +54,7 @@ def test_queue_events_arrive(host, guest):
     entry_id = guest.request_ok(room_id, 1)["id"]
     listener = Listener(room_id)
     try:
-        voted = listener.wait_for("voted", lambda: guest.client.put(f"/api/room/{room_id}/queue/vote/{entry_id}"))
+        voted = listener.wait_for("voted", lambda: guest.vote(room_id, entry_id))
         assert voted == {"topic": "queue", "type": "voted", "entry_id": entry_id, "weight": 1}
 
         host.accept(room_id, entry_id)
