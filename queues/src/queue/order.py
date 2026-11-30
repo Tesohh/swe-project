@@ -17,7 +17,6 @@ from src.models import ORDERED_STATES, QueueItem, Room, RoomBan, Vote
 TEMP_OFFSET = 1_000_000
 
 
-
 def room_or_404(session: Session, room_id: int) -> Room:
     """Room row for room_id, or 404 if the room is missing."""
     room = session.get(Room, room_id)
@@ -90,11 +89,10 @@ def _renumber(session: Session, room_id: int, ids: list[int]) -> None:
             session.add(entry)
 
 
-def request_entry(session: Session, room: Room, song_id: int, user: CurrentUser) -> QueueItem:
+def request_entry(session: Session, room: Room, song_id: int, guest_id: str) -> QueueItem:
     """Returns the entry for song_id in room, creating it as a requested entry when it is new."""
     with _transaction(session):
         room_id = required_id(room.id, "room")
-        user_id = required_id(user.id, "user")
         entry = session.exec(select(QueueItem).where(QueueItem.room_id == room_id, QueueItem.song_id == song_id)).first()
         if entry is not None:
             if entry.state == "played":
@@ -111,7 +109,7 @@ def request_entry(session: Session, room: Room, song_id: int, user: CurrentUser)
             song_id=song_id,
             state="requested",
             position=None,
-            added_by=user_id,
+            added_by=guest_id,
         )
         session.add(entry)
         session.flush()
@@ -300,16 +298,15 @@ def remove_entry(session: Session, room_id: int, item_id: int) -> None:
         _renumber(session, room_id, ordered_ids(session, room_id))
 
 
-def set_vote(session: Session, room_id: int, item_id: int, user: CurrentUser, weight: int) -> Vote:
-    """Stores weight as the vote of user on entry item_id. Callers pass 1 or -1 only."""
+def set_vote(session: Session, room_id: int, item_id: int, guest_id: str, weight: int) -> Vote:
+    """Stores weight as the vote of guest_id on entry item_id. Callers pass 1 or -1 only."""
     with _transaction(session):
         _lock_room(session, room_id)
         entry = entry_or_404(session, room_id, item_id)
         entry_id = required_id(entry.id, "queue entry")
-        user_id = required_id(user.id, "user")
-        existing = session.exec(select(Vote).where(Vote.queue_item_id == entry_id, Vote.user_id == user_id)).first()
+        existing = session.exec(select(Vote).where(Vote.queue_item_id == entry_id, Vote.guest_id == guest_id)).first()
         if existing is None:
-            existing = Vote(queue_item_id=entry_id, user_id=user_id, weight=weight)
+            existing = Vote(queue_item_id=entry_id, guest_id=guest_id, weight=weight)
             session.add(existing)
         else:
             existing.weight = weight
@@ -319,15 +316,15 @@ def set_vote(session: Session, room_id: int, item_id: int, user: CurrentUser, we
         return existing
 
 
-def clear_vote(session: Session, room_id: int, item_id: int, user: CurrentUser) -> None:
-    """Removes the vote of user on entry item_id."""
+def clear_vote(session: Session, room_id: int, item_id: int, guest_id: str) -> None:
+    """Removes the vote of guest_id on entry item_id."""
     with _transaction(session):
         _lock_room(session, room_id)
         entry = entry_or_404(session, room_id, item_id)
         existing = session.exec(
             select(Vote).where(
                 Vote.queue_item_id == required_id(entry.id, "queue entry"),
-                Vote.user_id == required_id(user.id, "user"),
+                Vote.guest_id == guest_id,
             )
         ).first()
         if existing is not None:
@@ -342,11 +339,11 @@ def vote_counts(session: Session, ids: list[int]) -> dict[int, int]:
     return {int(row[0]): int(row[1] or 0) for row in rows}
 
 
-def votes_by_user(session: Session, ids: list[int], user_id: int) -> dict[int, int]:
-    """Vote weight that user_id holds per entry, keyed by entry id."""
+def votes_by_guest(session: Session, ids: list[int], guest_id: str) -> dict[int, int]:
+    """Vote weight that guest_id holds per entry, keyed by entry id."""
     if not ids:
         return {}
-    rows = session.exec(select(Vote.queue_item_id, Vote.weight).where(col(Vote.queue_item_id).in_(ids), col(Vote.user_id) == user_id)).all()
+    rows = session.exec(select(Vote.queue_item_id, Vote.weight).where(col(Vote.queue_item_id).in_(ids), col(Vote.guest_id) == guest_id)).all()
     return {int(row[0]): int(row[1]) for row in rows}
 
 
