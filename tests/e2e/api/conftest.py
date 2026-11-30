@@ -1,0 +1,166 @@
+"""E2E setup: clients for real users of the full stack, through the caddy gateway.
+
+Start the stack first (see tests/e2e/run.sh). BASE_URL points the tests at another gateway.
+Each test makes its own users and rooms, so the tests need no database reset.
+"""
+
+import os
+import time
+import uuid
+from collections.abc import Iterator
+
+import httpx
+import pytest
+
+BASE_URL = os.environ.get("BASE_URL", "http://localhost:8080")
+TOKEN_COOKIE = "jwt-token"
+GUEST_COOKIE = "guest-session"
+PASSWORD = "e2e-password"
+STARTUP_SECONDS = 180
+# a song request downloads the file, so it can take long
+TIMEOUT = httpx.Timeout(60.0, connect=5.0)
+
+
+def media_url(n: int) -> str:
+    """Url of an audio file that the media container serves. tone-1 to tone-3 exist."""
+    return f"http://media/tone-{n}.mp3"
+
+
+def unique(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:10]}"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def stack_ready() -> None:
+    """Waits until caddy routes to auth, songs and queues."""
+    probes = ["/api/auth/me", "/api/room/mine", "/api/song/info/0"]
+    deadline = time.monotonic() + STARTUP_SECONDS
+    last = ""
+    while time.monotonic() < deadline:
+        try:
+            codes = [httpx.get(BASE_URL + path, timeout=5, trust_env=False).status_code for path in probes]
+            # 403 and 404 come from the services, 502 from caddy while a service starts
+            if all(code in (403, 404) for code in codes):
+                return
+            last = str(codes)
+        except httpx.HTTPError as err:
+            last = repr(err)
+        time.sleep(2)
+    pytest.fail(f"stack not ready after {STARTUP_SECONDS}s: {last}")
+
+
+class Client:
+    """A browser-like caller: an httpx client that keeps the auth and guest cookies.
+
+    Both cookies are Secure, so httpx does not send them back over http. The client sends them by hand.
+    """
+
+    def __init__(self):
+        self.cookies: dict[str, str] = {}
+        self.client = anonymous()
+        self.client.event_hooks["response"].append(self._keep_cookies)
+
+    def _keep_cookies(self, response: httpx.Response) -> None:
+        for name in (TOKEN_COOKIE, GUEST_COOKIE):
+            value = response.cookies.get(name)
+            if value:
+                self.cookies[name] = value
+        self.client.headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+
+    @property
+    def guest_id(self) -> str | None:
+        """Guest session id that the queues service gave this caller."""
+        return self.cookies.get(GUEST_COOKIE)
+
+    # short names for the calls the tests make often
+
+    def request(self, room_id: int, n: int) -> httpx.Response:
+        return self.client.post(f"/api/room/{room_id}/queue/request", json={"query": media_url(n)})
+
+    def request_ok(self, room_id: int, n: int) -> dict:
+        response = self.request(room_id, n)
+        assert response.status_code == 201, response.text
+        return response.json()["entry"]
+
+    def vote(self, room_id: int, entry_id: int, direction: str = "up") -> httpx.Response:
+        return self.client.put(f"/api/room/{room_id}/queue/vote/{entry_id}", params={"direction": direction})
+
+    def queue(self, room_id: int) -> dict:
+        response = self.client.get(f"/api/room/{room_id}/queue")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+
+class User(Client):
+    """A signed up and logged in user, who can host rooms."""
+
+    def __init__(self, name: str, password: str = PASSWORD):
+        super().__init__()
+        self.name = name
+        response = self.client.post("/api/auth/token", data={"username": name, "password": password})
+        assert response.status_code == 200, response.text
+        assert TOKEN_COOKIE in self.cookies, "login did not set the token cookie"
+        self.id: int = self.client.get("/api/auth/me").raise_for_status().json()["id"]
+
+    def create_room(self, name: str | None = None, **body) -> int:
+        response = self.client.post("/api/room/create", json={"name": name or unique("room"), **body})
+        assert response.status_code == 201, response.text
+        return response.json()["room_id"]
+
+    def accept(self, room_id: int, entry_id: int) -> dict:
+        response = self.client.put(f"/api/room/{room_id}/queue/temp_accept/{entry_id}")
+        assert response.status_code == 200, response.text
+        return response.json()["entry"]
+
+
+def anonymous() -> httpx.Client:
+    # trust_env=False: the stack is local, so a proxy from the environment must not get the requests
+    return httpx.Client(base_url=BASE_URL, timeout=TIMEOUT, trust_env=False)
+
+
+def signup(name: str, password: str = PASSWORD) -> httpx.Response:
+    with anonymous() as client:
+        return client.post("/api/auth/signup", json={"username": name, "password": password})
+
+
+@pytest.fixture
+def make_user() -> Iterator:
+    """make_user() signs up and logs in a new user."""
+    callers: list[Client] = []
+
+    def _make(prefix: str = "user") -> User:
+        name = unique(prefix)
+        response = signup(name)
+        assert response.status_code == 200, response.text
+        user = User(name)
+        callers.append(user)
+        return user
+
+    yield _make
+    for caller in callers:
+        caller.client.close()
+
+
+@pytest.fixture
+def make_guest() -> Iterator:
+    """make_guest() is a new caller with no account, as a phone that scans the QR code."""
+    callers: list[Client] = []
+
+    def _make() -> Client:
+        caller = Client()
+        callers.append(caller)
+        return caller
+
+    yield _make
+    for caller in callers:
+        caller.client.close()
+
+
+@pytest.fixture
+def host(make_user) -> User:
+    return make_user("host")
+
+
+@pytest.fixture
+def guest(make_guest) -> Client:
+    return make_guest()

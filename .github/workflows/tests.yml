@@ -49,3 +49,61 @@ jobs:
 
       - name: Test
         run: uv run pytest -q
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml -p swe-e2e
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: tests/e2e/api/uv.lock
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/e2e/ui/package-lock.json
+
+      - name: Start stack
+        run: |
+          touch .env
+          $COMPOSE up -d --build --wait
+
+      - name: Lint API suite
+        working-directory: tests/e2e/api
+        run: uvx ruff check .
+
+      - name: API suite
+        working-directory: tests/e2e/api
+        run: uv run --locked pytest -q
+
+      - name: Browser suite
+        working-directory: tests/e2e/ui
+        env:
+          CI: "1"
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Service logs
+        if: failure()
+        run: $COMPOSE logs --no-color --tail 300 auth songs queues caddy frontend
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: tests/e2e/ui/playwright-report
+          retention-days: 7
+
+      - name: Stop stack
+        if: always()
+        run: $COMPOSE down -v --remove-orphans
