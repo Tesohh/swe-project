@@ -93,7 +93,9 @@ def video_url(video_id: str) -> str:
 
 
 class FakeYDL:
-    """Stand-in for yt_dlp.YoutubeDL. infos maps url -> info dict; fail_download holds urls whose download fails."""
+    """Stand-in for yt_dlp.YoutubeDL. infos maps url -> info dict; fail_download holds urls whose download fails.
+    ext is the extension of the file a download writes. search_error, when set, is raised by a search.
+    """
 
     infos: ClassVar[dict[str, dict]] = {}
     fail_download: ClassVar[set[str]] = set()
@@ -101,6 +103,8 @@ class FakeYDL:
     extract_calls: ClassVar[list[str]] = []
     download_calls: ClassVar[list[str]] = []
     search_result: ClassVar[dict | None] = None
+    search_error: ClassVar[Exception | None] = None
+    ext: ClassVar[str] = "mp3"
 
     def __init__(self, opts: dict):
         self.opts = opts
@@ -116,6 +120,8 @@ class FakeYDL:
 
         FakeYDL.extract_calls.append(url)
         if url.startswith("ytsearch"):
+            if FakeYDL.search_error is not None:
+                raise FakeYDL.search_error
             return FakeYDL.search_result
         if url not in FakeYDL.infos:
             raise yt_dlp.utils.DownloadError(f"unsupported url {url}")
@@ -134,7 +140,7 @@ class FakeYDL:
             raise yt_dlp.utils.DownloadError("network error")
         if url in FakeYDL.write_nothing:
             return
-        Path(template.replace("%(ext)s", "mp3")).write_bytes(b"ID3 fake mp3 " * 100)
+        Path(template.replace("%(ext)s", FakeYDL.ext)).write_bytes(b"ID3 fake mp3 " * 100)
 
 
 @pytest.fixture(autouse=True)
@@ -151,6 +157,8 @@ def ydl(monkeypatch, tmp_path):
     FakeYDL.extract_calls = []
     FakeYDL.download_calls = []
     FakeYDL.search_result = None
+    FakeYDL.search_error = None
+    FakeYDL.ext = "mp3"
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
     return FakeYDL
 
