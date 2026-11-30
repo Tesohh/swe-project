@@ -1,8 +1,11 @@
 import math
 
 import pytest
+from fastapi.testclient import TestClient
 
-from src.main import get_top_k
+import src.main
+from src.inference import load_windows
+from src.main import ALLOWED_MIME_TYPES, get_top_k
 from tests.conftest import DIM, GENRES, MOODS, wav_bytes
 
 # keys that songs/src/tagger.py reads from /analyze
@@ -65,10 +68,42 @@ def test_analyze_wrong_type_is_415(client, content_type):
     assert analyze(client, content_type=content_type).status_code == 415
 
 
-@pytest.mark.parametrize("content_type", ["audio/mpeg", "audio/mp4", "audio/webm", "audio/flac"])
+# values of MEDIA_TYPES in songs/src/download.py
+SONGS_MEDIA_TYPES = ["audio/mpeg", "audio/mp4", "audio/aac", "audio/opus", "audio/ogg", "audio/wav", "audio/webm", "audio/flac"]
+NOT_ALLOWED_BUG = pytest.mark.xfail(strict=True, reason="bug: songs sends this type but ALLOWED_MIME_TYPES does not have it (415)")
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [pytest.param(t, marks=NOT_ALLOWED_BUG) if t in ("audio/aac", "audio/opus") else t for t in SONGS_MEDIA_TYPES],
+)
 def test_analyze_accepts_types_that_songs_sends(client, content_type):
     """songs/src/download.py MEDIA_TYPES sends these."""
     assert analyze(client, content_type=content_type).status_code == 200
+
+
+@pytest.mark.parametrize("content_type", sorted(ALLOWED_MIME_TYPES))
+def test_analyze_accepts_all_allowed_types(client, content_type):
+    assert analyze(client, content_type=content_type).status_code == 200
+
+
+@pytest.mark.parametrize("top_k", [0, -1])
+def test_analyze_top_k_below_one_is_422(client, top_k):
+    assert analyze(client, top_k=top_k).status_code == 422
+
+
+def test_analyze_decode_failure_is_500(client, monkeypatch):
+    # the real decoder gets bytes that are not audio
+    monkeypatch.setattr(src.main, "load_windows", load_windows)
+    response = client.post("/analyze", files={"file": ("a.wav", b"not audio", "audio/wav")})
+    assert response.status_code == 500
+
+
+def test_lifespan_loads_model(monkeypatch):
+    calls = []
+    monkeypatch.setattr(src.main, "get_model", lambda: calls.append(1))
+    with TestClient(src.main.app):
+        assert calls == [1]
 
 
 def test_analyze_without_file_is_422(client):
