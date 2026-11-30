@@ -1,0 +1,17 @@
+[project]
+name = "e2e-api"
+version = "0.1.0"
+description = "End-to-end tests of the API, through the caddy gateway"
+requires-python = ">=3.14"
+dependencies = [
+    "httpx>=0.28.1",
+    "httpx-sse>=0.4.1",
+    "pytest>=9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+pythonpath = ["."]

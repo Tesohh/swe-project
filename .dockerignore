@@ -4,6 +4,7 @@
 .env
 ml
 documentation
+tests
 frontend
 **/node_modules
 **/.venv

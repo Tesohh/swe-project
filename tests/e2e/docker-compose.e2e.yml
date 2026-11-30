@@ -1,0 +1,62 @@
+# Override of docker-compose.yml for the e2e tests. Run from the repo root:
+#   docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml -p swe-e2e up -d --build --wait
+# Paths are relative to the repo root, the dir of the first compose file
+
+services:
+    # serves tests/e2e/media, so songs downloads http://media/tone-<n>.mp3 and needs no internet
+    media:
+        image: caddy:2.11.3-alpine
+        command: ["caddy", "file-server", "--root", "/srv", "--listen", ":80"]
+        volumes:
+            - ./tests/e2e/media:/srv:z,ro
+        networks:
+            - app
+
+    # the tagger is optional: songs stay untagged when it is down
+    inference:
+        profiles: ["ml"]
+
+    adminer:
+        profiles: ["tools"]
+
+    auth:
+        environment:
+            - JWT_SECRET_KEY=e2e-secret
+        depends_on:
+            postgres-auth:
+                condition: service_healthy
+
+    songs:
+        environment:
+            - JWT_SECRET_KEY=e2e-secret
+        volumes:
+            # a named volume in place of ./.data/songs, so the dev files stay untouched
+            - songs_files:/srv/songs/songs
+        depends_on:
+            postgres-songs:
+                condition: service_healthy
+            media:
+                condition: service_started
+
+    queues:
+        environment:
+            - JWT_SECRET_KEY=e2e-secret
+        depends_on:
+            postgres-queues:
+                condition: service_healthy
+
+    postgres-auth:
+        healthcheck: &pg_ready
+            test: ["CMD", "pg_isready", "-U", "root"]
+            interval: 2s
+            timeout: 5s
+            retries: 30
+
+    postgres-songs:
+        healthcheck: *pg_ready
+
+    postgres-queues:
+        healthcheck: *pg_ready
+
+volumes:
+    songs_files:
