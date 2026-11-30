@@ -1,13 +1,6 @@
 """Songs: real download with yt-dlp from the media container, and streaming through the gateway."""
 
-from conftest import anonymous, media_url
-
-
-def download(n: int) -> dict:
-    with anonymous() as client:
-        response = client.post("/api/song/download", params={"url": media_url(n)})
-    assert response.status_code == 200, response.text
-    return response.json()["song"]
+from conftest import anonymous, download, media_url
 
 
 def test_download_stores_song():
@@ -57,3 +50,31 @@ def test_not_a_url_is_422():
 def test_missing_source_is_400():
     with anonymous() as client:
         assert client.post("/api/song/download", params={"url": "http://media/missing.mp3"}).status_code == 400
+
+
+def test_stream_missing_song_is_404():
+    with anonymous() as client:
+        assert client.get("/api/song/stream/999999999").status_code == 404
+
+
+def test_range_response_headers():
+    song = download(1)
+    with anonymous() as client:
+        size = len(client.get(f"/api/song/stream/{song['id']}").content)
+        response = client.get(f"/api/song/stream/{song['id']}", headers={"Range": "bytes=0-99"})
+    assert response.status_code == 206
+    assert response.headers["content-range"] == f"bytes 0-99/{size}"
+    assert response.headers["accept-ranges"] == "bytes"
+
+
+def test_download_without_url_is_422():
+    with anonymous() as client:
+        assert client.post("/api/song/download").status_code == 422
+
+
+def test_song_in_queue_entry_equals_info(host, guest):
+    room_id = host.create_room()
+    entry = guest.request_ok(room_id, 2)
+    with anonymous() as client:
+        info = client.get(f"/api/song/info/{entry['song_id']}").json()["song"]
+    assert entry["song"] == info
