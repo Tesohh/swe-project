@@ -83,3 +83,37 @@ def test_base_url_from_env(monkeypatch):
 def test_base_url_default(monkeypatch):
     monkeypatch.delenv("OTHER_BASE", raising=False)
     assert base_url("OTHER_BASE", "http://default/") == "http://default"
+
+
+@respx.mock
+@pytest.mark.xfail(
+    strict=True, raises=AttributeError, reason="bug: 4xx JSON body that is not an object gives AttributeError"
+)
+@pytest.mark.parametrize("body", [["a", "b"], "just a string"])
+async def test_4xx_with_json_non_object_body_keeps_status(body):
+    respx.get(URL).respond(400, json=body)
+    assert (await _error()).status_code == 400
+
+
+@respx.mock
+async def test_4xx_json_without_detail_keeps_text():
+    respx.get(URL).respond(409, json={"message": "taken"})
+    err = await _error()
+    assert err.status_code == 409
+    assert err.detail == '{"message":"taken"}'
+
+
+@respx.mock
+async def test_422_list_detail_is_kept():
+    detail = [{"loc": ["body", "id"], "msg": "Field required", "type": "missing"}]
+    respx.get(URL).respond(422, json={"detail": detail})
+    err = await _error()
+    assert err.status_code == 422
+    assert err.detail == detail
+
+
+@respx.mock
+async def test_5xx_detail_names_the_service():
+    respx.get(URL).respond(500, text="boom")
+    err = await _error()
+    assert err.detail == "The other service failed"
