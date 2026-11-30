@@ -10,6 +10,7 @@
   - `auth`: users and login (jwt cookie). Postgres `postgres-auth`
   - `songs`: song catalog, downloads/strips songs with `yt-dlp`, streams audio. Postgres `postgres-songs`
   - `queues`: rooms, queues, votes, and `sse` (live updates, not websocket). Postgres `postgres-queues`
+    - requests and votes come from guests with no account, identified by the `guest-session` cookie (`queues/src/guest.py`). Host actions need the auth JWT
   - `inference`: the audio tagger (torch), called by `songs`. torch is CPU-only by default. For GPU use extra `cuda` (`uv sync --extra cuda`, docker `--build-arg TORCH_VARIANT=cuda`)
   - `decision` (`llama.cpp`) comes later
 - `caddy` is the only gateway: the frontend talks to `/api/auth`, `/api/song`, `/api/room`. Services call each other directly (e.g. `http://songs:8000`), never through `caddy`
@@ -30,3 +31,13 @@
 - The services use `uv` as the package manager (one `uv.lock` per service), never try to do things via `pip` directly
 - Python services build with the repo root as docker context, because they install `./common`
 - Shared code goes into `common`. Do not import one service from another
+
+# Tests
+- Unit tests are in `<service>/tests`, the other services are mocked with `respx`. Run them with `uv run pytest` in the service dir
+- E2E tests are in `tests/e2e`. They run the full stack (`docker-compose.yml` + `tests/e2e/docker-compose.e2e.yml`, project `swe-e2e`) and test through `caddy` at `http://localhost:8080`
+  - run them with `./tests/e2e/run.sh` (both suites), `./tests/e2e/run.sh api` or `./tests/e2e/run.sh ui`. `KEEP=1` keeps the stack up
+  - `tests/e2e/api` is a `uv` project (pytest + httpx), `tests/e2e/ui` is Playwright
+  - when an API route or a page flow changes, update the e2e tests in the same change
+  - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` does not run
+  - the auth and guest cookies are `Secure`, so the API test client sends them by hand (`Client` in `tests/e2e/api/conftest.py`). A request with no auth cookie gets 403, not 401
+  - each test makes its own users and rooms with unique names. There is no database reset between tests
