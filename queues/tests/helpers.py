@@ -5,12 +5,19 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 import src.db
+from src.guest import GUEST_COOKIE
 from src.models import QueueItem
 from tests.conftest import GUEST, HOST, song_url, token_for
 
 
+def guest_id_of(user_id: int) -> str:
+    return f"guest-{user_id}"
+
+
 def as_user(client: TestClient, user_id: int) -> TestClient:
+    """Sets the login cookie (host routes) and the guest session cookie (user routes) of user_id."""
     client.cookies.set(TOKEN_COOKIE, token_for(user_id))
+    client.cookies.set(GUEST_COOKIE, guest_id_of(user_id))
     return client
 
 

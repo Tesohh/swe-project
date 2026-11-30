@@ -1,31 +1,18 @@
-import { error } from "@sveltejs/kit"
+export async function load({ params, fetch }) {
+	const roomId = params.id
 
-export async function load({ params }) {
-	let roomId = params.id
-
-	let res = await fetch(`/api/room/${roomId}`, { method: "GET" })
-
-	if (!res.ok) {
-		return { room: null, error: "Room not found" }
+	const roomResponse = await fetch(`/api/room/${roomId}`, { method: "GET" })
+	if (!roomResponse.ok) {
+		return { room: null, queue: null, error: "Room not found" }
 	}
+	const room = await roomResponse.json()
 
-	let room = await res.json()
-	console.log(room)
-
-	res = await fetch(`/api/room/${roomId}/queue`, { method: "GET" })
-
-	if (!res.ok) {
-		return { room: null, queue: null, error: "Queue not found" }
+	// guests have no login: the guest session cookie is set by this call
+	const queueResponse = await fetch(`/api/room/${roomId}/queue`, { method: "GET" })
+	if (!queueResponse.ok) {
+		return { room, queue: null, error: "Queue not found" }
 	}
+	const queue = await queueResponse.json()
 
-	let queue = await res.json()
-	console.log(queue)
-
-	const sseSource = new EventSource(`/api/room/${roomId}/events`, { withCredentials: true })
-
-	sseSource.addEventListener("queue", (event) => {
-		console.log("queue update", JSON.parse(event.data))
-	})
-
-	return { room, queue, sseSource, error: null }
+	return { room, queue, error: null }
 }

@@ -5,7 +5,8 @@ check_invariants runs after each action, so a broken order fails the test that b
 
 import pytest
 
-from tests.conftest import GUEST, HOST, OTHER
+from src.guest import GUEST_COOKIE
+from tests.conftest import GUEST, HOST, OTHER, song_url
 from tests.helpers import (
     add_queued,
     add_requested,
@@ -13,6 +14,7 @@ from tests.helpers import (
     by_id,
     check_invariants,
     create_room,
+    guest_id_of,
     host_put,
     order,
     request_song,
@@ -47,16 +49,26 @@ def test_request_creates_requested_entry_with_upvote(client, room, published):
     assert entry["score"] == 1
     assert entry["my_vote"] == 1
     assert entry["playable"] is True
-    assert entry["added_by"] == GUEST
-    assert entry["added_by_name"] == f"user{GUEST}"
+    assert entry["added_by"] == guest_id_of(GUEST)
     assert entry["song"]["id"] == 1
     assert (room, {"topic": "queue", "type": "requested", "entry_id": entry["id"]}) in published
     check_invariants(room)
 
 
-def test_request_needs_login(client, room):
+def test_request_without_login_sets_guest_cookie(client, room):
     client.cookies.clear()
-    assert client.post(f"/room/{room}/queue/request", json={"query": "https://x?v=1"}).status_code == 403
+    response = client.post(f"/room/{room}/queue/request", json={"query": song_url(1)})
+    assert response.status_code == 201, response.text
+    guest_id = client.cookies.get(GUEST_COOKIE)
+    assert guest_id
+    assert response.json()["entry"]["added_by"] == guest_id
+    assert response.json()["entry"]["my_vote"] == 1
+
+
+def test_queue_read_without_login(client, room):
+    add_requested(client, room, 1)
+    client.cookies.clear()
+    assert client.get(f"/room/{room}/queue").status_code == 200
 
 
 def test_request_empty_query_is_422(client, room):
