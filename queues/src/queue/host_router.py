@@ -35,7 +35,7 @@ async def move_entry(session: src.db.SessionDep, user: CurrentUserDep, room_id: 
     owned_room(session, room_id, user)
     move(session, room_id, item_id, body.position)
     events.publish(room_id, {"topic": "queue", "type": "ordered", "entry_id": item_id})
-    return EntryResponse(entry=await single_payload(session, room_id, item_id, user))
+    return EntryResponse(entry=await single_payload(session, room_id, item_id, None))
 
 
 @router.put("/{room_id}/queue/ban/{song_id}", responses=errors(401, 403, 404, 409, 502))
@@ -65,7 +65,7 @@ async def temp_accept_entry(session: src.db.SessionDep, user: CurrentUserDep, ro
     entry = accept_entry(session, room_id, item_id)
     entry_id = required_id(entry.id, "queue entry")
     events.publish(room_id, {"topic": "queue", "type": "accepted", "entry_id": entry_id})
-    return EntryResponse(entry=await single_payload(session, room_id, entry_id, user))
+    return EntryResponse(entry=await single_payload(session, room_id, entry_id, None))
 
 
 @router.put("/{room_id}/queue/toggle", responses=errors(401, 403, 404, 409, 502))
@@ -74,7 +74,7 @@ async def toggle_player_route(session: src.db.SessionDep, user: CurrentUserDep, 
     owned_room(session, room_id, user)
     current = toggle_player(session, room_id)
     events.publish(room_id, {"topic": "queue", "type": current.state, "entry_id": current.id})
-    payload = await single_payload(session, room_id, required_id(current.id, "queue entry"), user)
+    payload = await single_payload(session, room_id, required_id(current.id, "queue entry"), None)
     return EntryResponse(entry=payload)
 
 
@@ -90,7 +90,7 @@ async def play_next_entry(
     entry = play_next(session, room_id, amount)
     entry_id = required_id(entry.id, "queue entry")
     events.publish(room_id, {"topic": "queue", "type": "playing", "entry_id": entry_id})
-    return EntryResponse(entry=await single_payload(session, room_id, entry_id, user))
+    return EntryResponse(entry=await single_payload(session, room_id, entry_id, None))
 
 
 @router.put("/{room_id}/queue/prev", responses=errors(401, 403, 404, 409, 502))
@@ -105,7 +105,7 @@ async def play_prev_entry(
     entry = play_prev(session, room_id, amount)
     entry_id = required_id(entry.id, "queue entry")
     events.publish(room_id, {"topic": "queue", "type": "playing", "entry_id": entry_id})
-    return EntryResponse(entry=await single_payload(session, room_id, entry_id, user))
+    return EntryResponse(entry=await single_payload(session, room_id, entry_id, None))
 
 
 @router.delete("/{room_id}/queue/item/{item_id}", responses=errors(401, 403, 404, 409, 502))

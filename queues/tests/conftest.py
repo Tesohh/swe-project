@@ -84,7 +84,6 @@ def login(client):
 # --- fakes of the songs and auth services ---
 
 SONGS = "http://songs:8000"
-AUTH = "http://auth:8000"
 
 HOST = 1
 GUEST = 2
@@ -115,7 +114,7 @@ def fake_song(song_id: int) -> dict:
 
 @pytest.fixture
 def services():
-    """Mocks songs and auth. A request for song_url(n) gives song n."""
+    """Mocks songs. A request for song_url(n) gives song n."""
     import json
 
     import httpx
@@ -129,14 +128,9 @@ def services():
         ids = [int(i) for i in request.url.params.get_list("ids")]
         return httpx.Response(200, json={"songs": [fake_song(i) for i in ids]})
 
-    def names(request: httpx.Request) -> httpx.Response:
-        ids = request.url.params.get_list("ids")
-        return httpx.Response(200, json={i: f"user{i}" for i in ids})
-
     with respx.mock(assert_all_called=False) as router:
         router.post(f"{SONGS}/internal/songs/from-url", name="from_url").mock(side_effect=from_url)
         router.get(f"{SONGS}/internal/songs", name="by_ids").mock(side_effect=by_ids)
-        router.get(f"{AUTH}/internal/users/names", name="names").mock(side_effect=names)
         yield router
 
 

@@ -45,23 +45,23 @@ class QueueItem(SQLModel, table=True):
     state: str = Field(default="queued", index=True)
     position: int | None = None  # None for requested and played entries
 
-    added_by: int | None = Field(default=None, index=True)  # user id from the auth service. Set to null when that user is deleted
+    added_by: str | None = Field(default=None, index=True)  # guest session id of the requester
     played_at: datetime.datetime | None = None
 
 
 class Vote(SQLModel, table=True):
-    """One vote per user per queue entry."""
+    """One vote per guest per queue entry."""
 
     __tablename__ = "votes"
     __table_args__ = (
-        UniqueConstraint("queue_item_id", "user_id", name="uq_vote_once"),
+        UniqueConstraint("queue_item_id", "guest_id", name="uq_vote_once"),
         CheckConstraint("weight IN (-1, 1)", name="ck_vote_weight"),  # a score of ±1, never higher
     )
 
     id: int | None = Field(default=None, primary_key=True)
     queue_item_id: int = Field(foreign_key="queue_items.id", index=True, ondelete="CASCADE")
-    user_id: int = Field(index=True)  # user id from the auth service
-    weight: int = Field(default=1)  # 1 or -1, so a user can downvote
+    guest_id: str = Field(index=True)  # guest session id
+    weight: int = Field(default=1)  # 1 or -1, so a guest can downvote
 
 
 class RoomBan(SQLModel, table=True):
