@@ -34,15 +34,15 @@ class RequestBody(BaseModel):
     query: str = Field(min_length=1)  # url of the song, a search text comes later
 
 
-@router.get("/{room_id}/queue", responses=errors(401, 403, 404, 502))
-def get_queue(session: src.db.SessionDep, user: CurrentUserDep, room_id: int) -> QueueView:
+@router.get("/{room_id}/queue", responses=errors(404, 502))
+def get_queue(session: src.db.SessionDep, room_id: int) -> QueueView:
     """The play order, the requests that wait for the audio model, the history, and the banlist of room_id."""
     room_or_404(session, room_id)
     banned_songs = session.exec(select(RoomBan).where(RoomBan.room_id == room_id)).all()
     return QueueView(
-        order=build_entries(session, order_of(session, room_id), user),
-        pending=build_entries(session, pending_of(session, room_id), user),
-        history=build_entries(session, history_of(session, room_id), user),
+        order=build_entries(session, order_of(session, room_id), None),
+        pending=build_entries(session, pending_of(session, room_id), None),
+        history=build_entries(session, history_of(session, room_id), None),
         banned=[row.song_id for row in banned_songs],
     )
 
