@@ -18,8 +18,8 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    src.db.create_db_and_tables()
-    log.info("created db and tables")
+    src.db.migrate()
+    log.info("migrations done")
     yield
 
 
