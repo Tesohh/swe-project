@@ -4,13 +4,17 @@ Start the stack first (see tests/e2e/run.sh). BASE_URL points the tests at anoth
 Each test makes its own users and rooms, so the tests need no database reset.
 """
 
+import json
 import os
+import threading
 import time
 import uuid
 from collections.abc import Iterator
+from queue import Empty, Queue
 
 import httpx
 import pytest
+from httpx_sse import connect_sse
 
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8080")
 TOKEN_COOKIE = "jwt-token"
@@ -121,6 +125,92 @@ def anonymous() -> httpx.Client:
 def signup(name: str, password: str = PASSWORD) -> httpx.Response:
     with anonymous() as client:
         return client.post("/api/auth/signup", json={"username": name, "password": password})
+
+
+def login(name: str, password: str = PASSWORD) -> httpx.Response:
+    with anonymous() as client:
+        return client.post("/api/auth/token", data={"username": name, "password": password})
+
+
+def order_ids(queue: dict) -> list[int]:
+    return [e["id"] for e in queue["order"]]
+
+
+def queued_room(host: User, guest: Client, songs: list[int]) -> tuple[int, list[int]]:
+    """Room of host with songs requested by guest and accepted into the order."""
+    room_id = host.create_room()
+    ids = [host.accept(room_id, guest.request_ok(room_id, n)["id"])["id"] for n in songs]
+    return room_id, ids
+
+
+def download(n: int) -> dict:
+    """Song row of media_url(n), downloaded through the gateway."""
+    with anonymous() as client:
+        response = client.post("/api/song/download", params={"url": media_url(n)})
+    assert response.status_code == 200, response.text
+    return response.json()["song"]
+
+
+WAIT_SECONDS = 10
+
+
+class Listener:
+    """Reads the SSE stream of a room in a thread and keeps the events it gets."""
+
+    def __init__(self, room_id: int):
+        self.events: Queue[dict] = Queue()
+        self._client = httpx.Client(base_url=BASE_URL, timeout=httpx.Timeout(5.0, read=None), trust_env=False)
+        self._thread = threading.Thread(target=self._read, args=(room_id,), daemon=True)
+        self._thread.start()
+
+    def _read(self, room_id: int) -> None:
+        try:
+            with connect_sse(self._client, "GET", f"/api/room/{room_id}/events") as source:
+                for sse in source.iter_sse():
+                    if sse.data:
+                        self.events.put(json.loads(sse.data))
+        except httpx.HTTPError:
+            pass  # the client closes the stream at the end of the test
+
+    def wait_for(self, kind: str, action=None) -> dict:
+        """First event of type kind. action runs again until the event arrives, so a late subscribe cannot lose it."""
+        deadline = time.monotonic() + WAIT_SECONDS
+        while time.monotonic() < deadline:
+            if action is not None:
+                action()
+            try:
+                event = self.events.get(timeout=0.5)
+            except Empty:
+                continue
+            if event["type"] == kind:
+                return event
+        raise AssertionError(f"no {kind} event in {WAIT_SECONDS}s")
+
+    def drain(self, seconds: float = 1.0) -> list[dict]:
+        """Events that arrive in the next seconds."""
+        time.sleep(seconds)
+        found = []
+        while not self.events.empty():
+            found.append(self.events.get_nowait())
+        return found
+
+    def close(self) -> None:
+        self._client.close()
+
+
+@pytest.fixture
+def listen() -> Iterator:
+    """listen(room_id) opens the SSE stream of a room. The fixture closes it."""
+    listeners: list[Listener] = []
+
+    def _listen(room_id: int) -> Listener:
+        listener = Listener(room_id)
+        listeners.append(listener)
+        return listener
+
+    yield _listen
+    for listener in listeners:
+        listener.close()
 
 
 @pytest.fixture
