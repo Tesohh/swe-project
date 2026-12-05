@@ -3,7 +3,7 @@ import pytest
 from sqlmodel import select
 
 import src.download
-from src.models import Song
+from src.models import Song, TaggerResult
 from tests.conftest import TAG_RESULT, video_url
 
 ABC = video_url("abc")
@@ -18,9 +18,7 @@ PAYLOAD_KEYS = {
     "source_id",
     "source_url",
     "found_by",
-    "genre",
-    "mood",
-    "quality",
+    "tagger_result",
     "filename",
 }
 
@@ -108,17 +106,33 @@ def test_download_without_file_is_502(client, session, ydl):
 
 def test_tagger_result_is_stored(client, tagger, session):
     song = download(client).json()["song"]
-    assert song["genre"] == "rock"
-    assert song["mood"] == "happy"
-    assert song["quality"] == "good"
+    assert song["tagger_result"] == {
+        "p_music": 0.9,
+        "quality": "good",
+        "genres": TAG_RESULT["genre"],
+        "moods": TAG_RESULT["mood"],
+        "energy": 0.5,
+        "windows": 6,
+    }
     request = tagger["analyze"].calls.last.request
-    assert request.url.params["top_k"] == "1"
+    assert request.url.params["top_k"] == "3"
     assert b'filename="' in request.read()
+
+    row = session.get(Song, song["id"])
+    assert row.tagger_result_id is not None
+    assert list(row.tagger_result.embedding) == TAG_RESULT["embedding"]
 
 
 def test_low_p_music_is_not_music(client, tagger):
     tagger["analyze"].respond(200, json={**TAG_RESULT, "p_music": 0.1})
-    assert download(client).json()["song"]["quality"] == "not_music"
+    assert download(client).json()["song"]["tagger_result"]["quality"] == "not_music"
+
+
+def assert_untagged(response, session):
+    assert response.status_code == 200
+    assert response.json()["song"]["tagger_result"] is None
+    assert session.get(Song, response.json()["song"]["id"]).tagger_result_id is None
+    assert session.exec(select(TaggerResult)).all() == []
 
 
 @pytest.mark.parametrize(
@@ -130,17 +144,22 @@ def test_low_p_music_is_not_music(client, tagger):
         {"return_value": httpx.Response(200, text="not json")},
     ],
 )
-def test_tagger_failure_keeps_song_untagged(client, tagger, failure):
+def test_tagger_failure_keeps_song_untagged(client, tagger, session, failure):
     tagger["analyze"].mock(**failure)
-    response = download(client)
-    assert response.status_code == 200
-    song = response.json()["song"]
-    assert (song["genre"], song["mood"], song["quality"]) == (None, None, None)
+    assert_untagged(download(client), session)
 
 
-def test_tagger_bad_json_shape_keeps_song_untagged(client, tagger):
-    tagger["analyze"].respond(200, json={"p_music": 0.9})
-    assert download(client).status_code == 200
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"p_music": 0.9},
+        {**TAG_RESULT, "genre": ["rock"]},
+        {**TAG_RESULT, "embedding": [0.0] * 4},
+    ],
+)
+def test_tagger_bad_json_shape_keeps_song_untagged(client, tagger, session, body):
+    tagger["analyze"].respond(200, json=body)
+    assert_untagged(download(client), session)
 
 
 def test_reused_song_is_not_tagged_again(client, tagger):
@@ -248,3 +267,17 @@ def test_internal_songs_by_ids(client):
 
 def test_internal_songs_without_ids(client):
     assert client.get("/internal/songs").json() == {"songs": []}
+
+
+def test_internal_embeddings(client, tagger, ydl):
+    ydl.infos[video_url("def")] = {"id": "def", "title": "Song DEF"}
+    tagged = download(client).json()["song"]["id"]
+    tagger["analyze"].respond(500)
+    untagged = download(client, video_url("def")).json()["song"]["id"]
+    response = client.get("/internal/songs/embeddings", params={"ids": [tagged, untagged, 999]})
+    assert response.status_code == 200
+    assert response.json() == {"embeddings": {str(tagged): TAG_RESULT["embedding"], str(untagged): None}}
+
+
+def test_internal_embeddings_without_ids(client):
+    assert client.get("/internal/songs/embeddings").json() == {"embeddings": {}}

@@ -8,7 +8,8 @@
 - the backend is split into `fastapi` python services, one per bounded context (see `documentation/concept-map.typ`). Each service has its own dir, `pyproject.toml` (`uv`), Dockerfile and its own `postgres` container:
   - `common`: library (not a service) with the JWT check, password hashing and the HTTP client for service-to-service calls
   - `auth`: users and login (jwt cookie). Postgres `postgres-auth`
-  - `songs`: song catalog, downloads/strips songs with `yt-dlp`, streams audio. Postgres `postgres-songs`
+  - `songs`: song catalog, downloads/strips songs with `yt-dlp`, streams audio. Postgres `postgres-songs` (`pgvector` image, for the tagger embeddings)
+    - each new song is tagged one time by `inference`. The result is a `TaggerResult` row (`songs/src/models.py`), `Song.tagger_result_id` is null until then. Other services get the embeddings from `/internal/songs/embeddings`
   - `queues`: rooms, queues, votes, and `sse` (live updates, not websocket). Postgres `postgres-queues`
     - requests and votes come from guests with no account, identified by the `guest-session` cookie (`queues/src/guest.py`). Host actions need the auth JWT
   - `inference`: the audio tagger (torch), called by `songs`. torch is CPU-only by default. For GPU use extra `cuda` (`uv sync --extra cuda`, docker `--build-arg TORCH_VARIANT=cuda`)
@@ -16,6 +17,7 @@
 - `caddy` is the only gateway: the frontend talks to `/api/auth`, `/api/song`, `/api/room`. Services call each other directly (e.g. `http://songs:8000`), never through `caddy`
 - a service never reads the postgres of another service. It keeps ids and asks the other service over HTTP (`/internal/...` routes, which `caddy` does not route)
 - there is one `postgres` container per service (`postgres-auth`, `postgres-songs`, `postgres-queues`), each with its own volume. `adminer` can open all three
+  - there are no migrations (`create_all` only). After a model change, drop the volume of that database (eg. `docker compose down -v`)
 - qr code system to join a room/queue
 
 # Frontend

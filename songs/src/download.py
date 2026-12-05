@@ -189,6 +189,6 @@ async def download_song(session: src.db.SessionDep, query: str) -> Song:
     # yt-dlp and the database block, so they run in a thread and the event loop stays free
     song, path = await run_in_threadpool(_download_song, session, query)
     if path is not None:
-        # the tagger fills genre, mood and quality. If it is not available, the song stays untagged
+        # the tagger result goes in tagger_results. If the tagger is not available, the song stays untagged
         await tag_song(session, song, path, MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))
     return song

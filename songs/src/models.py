@@ -1,4 +1,25 @@
-from sqlmodel import Field, SQLModel
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Column
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlmodel import Field, Relationship, SQLModel
+
+EMBEDDING_DIM = 768  # size of the tagger embedding (pooled AST trunk vector)
+
+
+class TaggerResult(SQLModel, table=True):
+    """What the tagger (inference) service reports for the audio of a song."""
+
+    __tablename__ = "tagger_results"
+
+    id: int | None = Field(default=None, primary_key=True)
+
+    p_music: float  # 0..1, probability that the audio is music
+    quality: str  # "good" or "not_music" (anything that isn't "good" is rejected)
+    genres: dict[str, float] = Field(sa_column=Column(JSONB, nullable=False))  # top genres -> certainty, sorted desc
+    moods: dict[str, float] = Field(sa_column=Column(JSONB, nullable=False))  # top moods -> certainty, sorted desc
+    energy: float
+    windows: int  # audio windows the tagger scored
+    embedding: list[float] = Field(sa_column=Column(Vector(EMBEDDING_DIM), nullable=False))  # unit length
 
 
 class Song(SQLModel, table=True):
@@ -16,7 +37,6 @@ class Song(SQLModel, table=True):
     uploader: str | None = None  # channel/artist name reported by yt-dlp
     duration: int | None = None  # seconds of the audio
 
-    # reported by the tagger service
-    genre: str | None = None  # eg. "rap", "rock", "metal"
-    mood: str | None = None  # eg. "calm", "sad"
-    quality: str | None = None  # eg. "good", "not_music" (anything that isn't "good" is rejected)
+    # null until the tagger scored the song
+    tagger_result_id: int | None = Field(default=None, foreign_key="tagger_results.id")
+    tagger_result: TaggerResult | None = Relationship()

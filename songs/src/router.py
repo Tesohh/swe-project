@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Annotated
 
 import yt_dlp
-from common.schemas import SongPayload, Status, errors
+from common.schemas import SongPayload, Status, TaggerResultPayload, errors
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -36,6 +36,12 @@ class SongList(BaseModel):
     songs: list[SongPayload]
 
 
+class SongEmbeddings(BaseModel):
+    """Tagger embedding of each song id, for the other services. null = not tagged yet."""
+
+    embeddings: dict[int, list[float] | None]
+
+
 class SearchResult(BaseModel):
     title: str | None
     url: str | None
@@ -61,9 +67,9 @@ def song_payload(song: Song, path: Path | None) -> SongPayload:
         source_id=song.source_id,
         source_url=song.source_url,
         found_by=song.found_by,
-        genre=song.genre,
-        mood=song.mood,
-        quality=song.quality,
+        tagger_result=TaggerResultPayload.model_validate(song.tagger_result, from_attributes=True)
+        if song.tagger_result
+        else None,
         filename=path.name if path else None,
     )
 
@@ -135,3 +141,14 @@ def songs_by_ids(session: src.db.SessionDep, ids: Annotated[list[int] | None, Qu
         return SongList(songs=[])
     rows = session.exec(select(Song).where(col(Song.id).in_(ids))).all()
     return SongList(songs=[song_payload(row, song_file(row.id)) for row in rows])
+
+
+@internal.get("/songs/embeddings")
+def song_embeddings(session: src.db.SessionDep, ids: Annotated[list[int] | None, Query()] = None) -> SongEmbeddings:
+    """Tagger embeddings of the songs with these ids. An id that does not exist is left out."""
+    if not ids:
+        return SongEmbeddings(embeddings={})
+    rows = session.exec(select(Song).where(col(Song.id).in_(ids))).all()
+    return SongEmbeddings(
+        embeddings={row.id: list(map(float, row.tagger_result.embedding)) if row.tagger_result else None for row in rows}
+    )
