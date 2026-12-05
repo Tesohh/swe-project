@@ -5,6 +5,7 @@ The tagger is slow and may be down. A failure never blocks a download: the song 
 
 import asyncio
 import logging
+import math
 from pathlib import Path
 
 import httpx
@@ -44,6 +45,10 @@ async def tag_song(session: Session, song: Song, path: Path, media_type: str) ->
         )
         if len(tagger_result.embedding) != EMBEDDING_DIM:
             raise ValueError(f"embedding has {len(tagger_result.embedding)} values, not {EMBEDDING_DIM}")
+        numbers = [tagger_result.p_music, tagger_result.energy, *tagger_result.genres.values(), *tagger_result.moods.values()]
+        # postgres rejects NaN and Infinity in vector and JSONB columns
+        if not all(map(math.isfinite, numbers + tagger_result.embedding)):
+            raise ValueError("tagger result has a value that is not finite")
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as err:
         log.warning("could not tag song %s: %s", song.id, err)
         return

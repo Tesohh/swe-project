@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from sqlmodel import select
@@ -155,10 +157,14 @@ def test_tagger_failure_keeps_song_untagged(client, tagger, session, failure):
         {"p_music": 0.9},
         {**TAG_RESULT, "genre": ["rock"]},
         {**TAG_RESULT, "embedding": [0.0] * 4},
+        {**TAG_RESULT, "embedding": [float("nan")] * 768},
+        {**TAG_RESULT, "energy": float("inf")},
+        {**TAG_RESULT, "genre": {"rock": float("nan")}},
     ],
 )
 def test_tagger_bad_json_shape_keeps_song_untagged(client, tagger, session, body):
-    tagger["analyze"].respond(200, json=body)
+    # json.dumps writes NaN and Infinity, like a tagger that returns them
+    tagger["analyze"].respond(200, content=json.dumps(body), headers={"content-type": "application/json"})
     assert_untagged(download(client), session)
 
 
@@ -166,6 +172,14 @@ def test_reused_song_is_not_tagged_again(client, tagger):
     download(client)
     download(client)
     assert tagger["analyze"].call_count == 1
+
+
+def test_reused_untagged_song_is_tagged_again(client, tagger):
+    tagger["analyze"].respond(500)
+    assert download(client).json()["song"]["tagger_result"] is None
+    tagger["analyze"].respond(200, json=TAG_RESULT)
+    assert download(client).json()["song"]["tagger_result"]["quality"] == "good"
+    assert tagger["analyze"].call_count == 2
 
 
 # --- info / stream ---
@@ -276,8 +290,11 @@ def test_internal_embeddings(client, tagger, ydl):
     untagged = download(client, video_url("def")).json()["song"]["id"]
     response = client.get("/internal/songs/embeddings", params={"ids": [tagged, untagged, 999]})
     assert response.status_code == 200
-    assert response.json() == {"embeddings": {str(tagged): TAG_RESULT["embedding"], str(untagged): None}}
+    assert sorted(response.json()["embeddings"], key=lambda e: e["song_id"]) == [
+        {"song_id": tagged, "embedding": TAG_RESULT["embedding"]},
+        {"song_id": untagged, "embedding": None},
+    ]
 
 
 def test_internal_embeddings_without_ids(client):
-    assert client.get("/internal/songs/embeddings").json() == {"embeddings": {}}
+    assert client.get("/internal/songs/embeddings").json() == {"embeddings": []}

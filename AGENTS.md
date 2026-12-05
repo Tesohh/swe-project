@@ -17,7 +17,7 @@
 - `caddy` is the only gateway: the frontend talks to `/api/auth`, `/api/song`, `/api/room`. Services call each other directly (e.g. `http://songs:8000`), never through `caddy`
 - a service never reads the postgres of another service. It keeps ids and asks the other service over HTTP (`/internal/...` routes, which `caddy` does not route)
 - there is one `postgres` container per service (`postgres-auth`, `postgres-songs`, `postgres-queues`), each with its own volume. `adminer` can open all three
-  - there are no migrations (`create_all` only). After a model change, drop the volume of that database (eg. `docker compose down -v`)
+  - there are no migrations (`create_all` only). After a model change, drop the volume of that database (eg. `docker volume rm <project>_postgres_songs_data`). `docker compose down -v` also deletes the other databases and the song files
 - qr code system to join a room/queue
 
 # Frontend

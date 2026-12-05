@@ -6,6 +6,7 @@ from common.schemas import SongPayload, Status, TaggerResultPayload, errors
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
 
 import src.db
@@ -36,10 +37,15 @@ class SongList(BaseModel):
     songs: list[SongPayload]
 
 
-class SongEmbeddings(BaseModel):
-    """Tagger embedding of each song id, for the other services. null = not tagged yet."""
+class SongEmbedding(BaseModel):
+    song_id: int
+    embedding: list[float] | None  # null = not tagged yet
 
-    embeddings: dict[int, list[float] | None]
+
+class SongEmbeddings(BaseModel):
+    """Tagger embedding of each song, for the other services."""
+
+    embeddings: list[SongEmbedding]
 
 
 class SearchResult(BaseModel):
@@ -139,7 +145,7 @@ def songs_by_ids(session: src.db.SessionDep, ids: Annotated[list[int] | None, Qu
     """Payloads of the songs with these ids. An id that does not exist is left out."""
     if not ids:
         return SongList(songs=[])
-    rows = session.exec(select(Song).where(col(Song.id).in_(ids))).all()
+    rows = session.exec(select(Song).where(col(Song.id).in_(ids)).options(selectinload(Song.tagger_result))).all()
     return SongList(songs=[song_payload(row, song_file(row.id)) for row in rows])
 
 
@@ -147,8 +153,14 @@ def songs_by_ids(session: src.db.SessionDep, ids: Annotated[list[int] | None, Qu
 def song_embeddings(session: src.db.SessionDep, ids: Annotated[list[int] | None, Query()] = None) -> SongEmbeddings:
     """Tagger embeddings of the songs with these ids. An id that does not exist is left out."""
     if not ids:
-        return SongEmbeddings(embeddings={})
-    rows = session.exec(select(Song).where(col(Song.id).in_(ids))).all()
+        return SongEmbeddings(embeddings=[])
+    rows = session.exec(select(Song).where(col(Song.id).in_(ids)).options(selectinload(Song.tagger_result))).all()
     return SongEmbeddings(
-        embeddings={row.id: list(map(float, row.tagger_result.embedding)) if row.tagger_result else None for row in rows}
+        embeddings=[
+            SongEmbedding(
+                song_id=row.id,
+                embedding=list(map(float, row.tagger_result.embedding)) if row.tagger_result else None,
+            )
+            for row in rows
+        ]
     )
