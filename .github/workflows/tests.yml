@@ -14,9 +14,9 @@ jobs:
       matrix:
         service: [common, auth, songs, queues, inference, ml]
     services:
-      # only auth, songs and queues use it. Each test run makes its own <service>_test database
+      # only auth, songs and queues use it. Each test run makes its own <service>_test database. songs needs pgvector
       postgres:
-        image: postgres:17
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_PASSWORD: postgres
         ports:

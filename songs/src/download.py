@@ -148,14 +148,15 @@ def download_url(query: str) -> str:
 
 
 def _download_song(session: src.db.SessionDep, query: str) -> tuple[Song, Path | None]:
-    """Blocking part of download_song. The path is set only for a new download, which still needs tags."""
+    """Blocking part of download_song. The path is set only for a song that still needs tags."""
     SONGS_DIR.mkdir(parents=True, exist_ok=True)
 
     url = download_url(query)
     existing = session.exec(select(Song).where(Song.source_url == url)).first()
     if existing is not None:
         ensure_file(existing)
-        return existing, None
+        # a song whose tagging failed before is tagged again
+        return existing, song_file(existing.id) if existing.tagger_result_id is None else None
 
     info = _extract_info(url)
 
@@ -189,6 +190,6 @@ async def download_song(session: src.db.SessionDep, query: str) -> Song:
     # yt-dlp and the database block, so they run in a thread and the event loop stays free
     song, path = await run_in_threadpool(_download_song, session, query)
     if path is not None:
-        # the tagger fills genre, mood and quality. If it is not available, the song stays untagged
+        # the tagger result goes in tagger_results. If the tagger is not available, the song stays untagged
         await tag_song(session, song, path, MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))
     return song

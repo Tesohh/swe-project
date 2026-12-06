@@ -49,6 +49,7 @@ import src.main
 def tables():
     """Fresh tables for every test."""
     SQLModel.metadata.drop_all(src.db.engine)
+    src.db.create_vector_extension()
     SQLModel.metadata.create_all(src.db.engine)
     yield
 
@@ -165,11 +166,11 @@ def ydl(monkeypatch, tmp_path):
 
 TAG_RESULT = {
     "p_music": 0.9,
-    "genre": {"rock": 0.8},
-    "mood": {"happy": 0.7},
+    "genre": {"rock": 0.8, "metal": 0.5, "pop": 0.25},
+    "mood": {"happy": 0.75, "energetic": 0.5, "calm": 0.125},
     "energy": 0.5,
     "windows": 6,
-    "embedding": [0.0] * 4,
+    "embedding": [1.0] + [0.0] * 767,
 }
 
 

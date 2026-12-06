@@ -4,6 +4,7 @@ import time
 from typing import Annotated
 
 from fastapi import Depends
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -24,6 +25,7 @@ def create_db_and_tables(attempts: int = 30):
     # postgres may still start when the service starts, so retry
     for attempt in range(1, attempts + 1):
         try:
+            create_vector_extension()
             SQLModel.metadata.create_all(engine)
             return
         except OperationalError:
@@ -31,3 +33,9 @@ def create_db_and_tables(attempts: int = 30):
                 raise
             log.info("postgres is not ready, try %s of %s", attempt, attempts)
             time.sleep(1)
+
+
+def create_vector_extension():
+    # tagger_results.embedding is a pgvector column
+    with engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
