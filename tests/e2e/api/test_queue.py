@@ -214,7 +214,6 @@ def test_move_past_end_goes_to_last_place(host, guest):
     assert [e["position"] for e in queue["order"]] == [0, 1, 2]
 
 
-@pytest.mark.xfail(strict=True, reason="bug: move puts an entry in front of the playing entry, then next plays the same track again")
 def test_next_after_move_in_front_of_playing(host, guest):
     room_id, ids = queued_room(host, guest, [1, 2, 3])
     host.client.put(f"/api/room/{room_id}/queue/next")
