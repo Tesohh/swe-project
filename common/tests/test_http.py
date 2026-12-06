@@ -86,9 +86,6 @@ def test_base_url_default(monkeypatch):
 
 
 @respx.mock
-@pytest.mark.xfail(
-    strict=True, raises=AttributeError, reason="bug: 4xx JSON body that is not an object gives AttributeError"
-)
 @pytest.mark.parametrize("body", [["a", "b"], "just a string"])
 async def test_4xx_with_json_non_object_body_keeps_status(body):
     respx.get(URL).respond(400, json=body)
