@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
 
 import httpx
 import pytest
+import yt_dlp
 from sqlmodel import select
 
 import src.download
@@ -90,6 +92,30 @@ def test_download_without_title_is_400(client, session, ydl):
     assert session.exec(select(Song)).all() == []
 
 
+@pytest.mark.parametrize("info", [None, {"id": "abc", "title": ""}])
+def test_download_without_info_or_empty_title_is_400(client, session, ydl, info):
+    ydl.infos[ABC] = info
+    assert download(client).status_code == 400
+    assert session.exec(select(Song)).all() == []
+    assert ydl.download_calls == []
+
+
+@pytest.mark.parametrize("artist", [None, ""])
+def test_download_without_artist_uses_uploader(client, ydl, artist):
+    ydl.infos[ABC]["artist"] = artist
+    assert download(client).json()["song"]["artist"] == "Chan"
+
+
+def test_download_reuse_redownload_failure_is_502_and_keeps_row(client, session, ydl):
+    song_id = download(client).json()["song"]["id"]
+    (src.download.SONGS_DIR / f"{song_id}.mp3").unlink()
+    ydl.fail_download.add(ABC)
+    assert download(client).status_code == 502
+    # the row of a reused song stays, only the partial file goes
+    assert session.get(Song, song_id) is not None
+    assert songs_on_disk() == []
+
+
 def test_failed_download_removes_row_and_partials(client, session, ydl):
     ydl.fail_download.add(ABC)
     assert download(client).status_code == 502
@@ -137,12 +163,51 @@ def assert_untagged(response, session):
     assert session.exec(select(TaggerResult)).all() == []
 
 
+def test_p_music_at_threshold_is_good(client, tagger):
+    tagger["analyze"].respond(200, json={**TAG_RESULT, "p_music": 0.5})
+    assert download(client).json()["song"]["tagger_result"]["quality"] == "good"
+
+
+def test_tagger_empty_genre_and_mood_are_empty_dicts(client, tagger):
+    tagger["analyze"].respond(200, json={**TAG_RESULT, "genre": {}, "mood": {}})
+    result = download(client).json()["song"]["tagger_result"]
+    assert (result["genres"], result["moods"], result["quality"]) == ({}, {}, "good")
+
+
+@pytest.mark.parametrize(("ext", "media_type"), [("opus", b"audio/opus"), ("xyz", b"application/octet-stream")])
+def test_tagger_gets_media_type_by_extension(client, tagger, ydl, ext, media_type):
+    ydl.ext = ext
+    assert download(client).status_code == 200
+    body = tagger["analyze"].calls.last.request.read()
+    assert b"Content-Type: " + media_type in body
+
+
+def test_tagger_base_from_env(client, tagger, monkeypatch):
+    monkeypatch.setenv("INFERENCE_TAGGER_BASE", "http://tagger.example/")
+    route = tagger.post("http://tagger.example/analyze").respond(200, json=TAG_RESULT)
+    assert download(client).json()["song"]["tagger_result"]["genres"]["rock"] == 0.8
+    assert route.call_count == 1
+    assert tagger["analyze"].call_count == 0
+
+
+@pytest.mark.xfail(strict=True, reason="bug: OSError from read_bytes in the tagger is not caught")
+def test_tagger_read_error_keeps_song_untagged(client, tagger, monkeypatch):
+    def fail(self):
+        raise OSError("disk error")
+
+    monkeypatch.setattr(Path, "read_bytes", fail)
+    response = download(client)
+    assert response.status_code == 200
+    assert response.json()["song"]["tagger_result"] is None
+
+
 @pytest.mark.parametrize(
     "failure",
     [
         {"side_effect": httpx.ConnectError("down")},
         {"side_effect": httpx.ReadTimeout("slow")},
         {"return_value": httpx.Response(500)},
+        {"return_value": httpx.Response(415)},
         {"return_value": httpx.Response(200, text="not json")},
     ],
 )
@@ -196,6 +261,20 @@ def test_info_unknown_is_404(client):
     assert client.get("/song/info/999").status_code == 404
 
 
+def test_info_unknown_detail(client):
+    assert client.get("/song/info/999").json()["detail"] == "No song with id 999"
+
+
+def test_info_without_file_has_null_filename(client, session, ydl):
+    song = Song(title="t", artist=None, found_by=ABC, source_url=ABC)
+    session.add(song)
+    session.commit()
+    response = client.get(f"/song/info/{song.id}")
+    assert response.status_code == 200
+    assert response.json()["song"]["filename"] is None
+    assert ydl.download_calls == []
+
+
 def test_stream(client):
     song_id = download(client).json()["song"]["id"]
     response = client.get(f"/song/stream/{song_id}")
@@ -229,6 +308,37 @@ def test_stream_redownload_failure_is_502(client, ydl):
     assert client.get(f"/song/stream/{song_id}").status_code == 502
 
 
+def test_stream_redownload_without_file_is_502(client, ydl):
+    song_id = download(client).json()["song"]["id"]
+    (src.download.SONGS_DIR / f"{song_id}.mp3").unlink()
+    ydl.write_nothing.add(ABC)
+    assert client.get(f"/song/stream/{song_id}").status_code == 502
+
+
+@pytest.mark.parametrize(
+    ("ext", "media_type"),
+    [("m4a", "audio/mp4"), ("OPUS", "audio/opus"), ("flac", "audio/flac"), ("xyz", "application/octet-stream")],
+)
+def test_stream_media_type_by_extension(client, ydl, ext, media_type):
+    ydl.ext = ext
+    song_id = download(client).json()["song"]["id"]
+    response = client.get(f"/song/stream/{song_id}")
+    assert response.status_code == 200
+    assert response.headers["content-type"].split(";")[0] == media_type
+
+
+def test_stream_existing_file_without_source_url(client, session, ydl):
+    song = Song(title="t", artist=None, found_by="x", source_url=None)
+    session.add(song)
+    session.commit()
+    src.download.SONGS_DIR.mkdir(parents=True)
+    (src.download.SONGS_DIR / f"{song.id}.mp3").write_bytes(b"audio")
+    response = client.get(f"/song/stream/{song.id}")
+    assert response.status_code == 200
+    assert response.content == b"audio"
+    assert ydl.download_calls == []
+
+
 def test_stream_without_source_url_is_500(client, session):
     song = Song(title="t", artist=None, found_by="x", source_url=None)
     session.add(song)
@@ -253,6 +363,38 @@ def test_search_without_results(client, ydl):
     assert client.get("/song/search", params={"query": "abc"}).json()["results"] == []
 
 
+def test_search_info_without_entries(client, ydl):
+    ydl.search_result = {"title": "abc"}
+    response = client.get("/song/search", params={"query": "abc"})
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+
+
+def test_search_missing_fields_are_null(client, ydl):
+    ydl.search_result = {"entries": [{"title": "A"}]}
+    results = client.get("/song/search", params={"query": "abc"}).json()["results"]
+    assert results == [{"title": "A", "url": None, "thumbnail": None, "duration": None}]
+
+
+def test_search_without_query_is_422(client, ydl):
+    assert client.get("/song/search").status_code == 422
+    assert ydl.extract_calls == []
+
+
+@pytest.mark.xfail(strict=True, reason="bug: a yt-dlp DownloadError in search gives 500")
+def test_search_ytdlp_error_is_502(client, ydl):
+    ydl.search_error = yt_dlp.utils.DownloadError("network error")
+    assert client.get("/song/search", params={"query": "abc"}).status_code == 502
+
+
+@pytest.mark.xfail(strict=True, reason="bug: a None search entry gives 500")
+def test_search_skips_none_entries(client, ydl):
+    ydl.search_result = {"entries": [None, {"title": "A", "webpage_url": ABC}]}
+    response = client.get("/song/search", params={"query": "abc"})
+    assert response.status_code == 200
+    assert [result["title"] for result in response.json()["results"]] == ["A"]
+
+
 # --- internal ---
 
 
@@ -270,6 +412,24 @@ def test_internal_from_url_search_text_is_422(client):
     assert client.post("/internal/songs/from-url", json={"query": "despacito"}).status_code == 422
 
 
+def test_internal_from_url_unreadable_url_is_400(client, session):
+    assert client.post("/internal/songs/from-url", json={"query": video_url("nope")}).status_code == 400
+    assert session.exec(select(Song)).all() == []
+
+
+def test_internal_from_url_download_failure_is_502(client, session, ydl):
+    ydl.fail_download.add(ABC)
+    assert client.post("/internal/songs/from-url", json={"query": ABC}).status_code == 502
+    assert session.exec(select(Song)).all() == []
+
+
+def test_internal_from_url_reuses_row(client, ydl):
+    first = download(client).json()["song"]["id"]
+    response = client.post("/internal/songs/from-url", json={"query": ABC})
+    assert response.json()["song"]["id"] == first
+    assert ydl.download_calls == [ABC]
+
+
 def test_internal_songs_by_ids(client):
     song_id = download(client).json()["song"]["id"]
     response = client.get("/internal/songs", params={"ids": [song_id, 999]})
@@ -281,6 +441,10 @@ def test_internal_songs_by_ids(client):
 
 def test_internal_songs_without_ids(client):
     assert client.get("/internal/songs").json() == {"songs": []}
+
+
+def test_internal_songs_non_int_id_is_422(client):
+    assert client.get("/internal/songs", params={"ids": ["abc"]}).status_code == 422
 
 
 def test_internal_embeddings(client, tagger, ydl):
