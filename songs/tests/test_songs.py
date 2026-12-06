@@ -381,13 +381,11 @@ def test_search_without_query_is_422(client, ydl):
     assert ydl.extract_calls == []
 
 
-@pytest.mark.xfail(strict=True, reason="bug: a yt-dlp DownloadError in search gives 500")
 def test_search_ytdlp_error_is_502(client, ydl):
     ydl.search_error = yt_dlp.utils.DownloadError("network error")
     assert client.get("/song/search", params={"query": "abc"}).status_code == 502
 
 
-@pytest.mark.xfail(strict=True, reason="bug: a None search entry gives 500")
 def test_search_skips_none_entries(client, ydl):
     ydl.search_result = {"entries": [None, {"title": "A", "webpage_url": ABC}]}
     response = client.get("/song/search", params={"query": "abc"})

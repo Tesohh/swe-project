@@ -3,7 +3,7 @@ from typing import Annotated
 
 import yt_dlp
 from common.schemas import SongPayload, Status, TaggerResultPayload, errors
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
@@ -111,12 +111,17 @@ def song_info(song_id: int, session: src.db.SessionDep) -> SongResponse:
 @router.get("/search")
 def search(query: str) -> SearchResponse:
     """Searches the web for songs that match query. Returns up to 5 results, and nothing is downloaded."""
-    with yt_dlp.YoutubeDL(SEARCH_OPTS) as ydl:
-        info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+    try:
+        with yt_dlp.YoutubeDL(SEARCH_OPTS) as ydl:
+            info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+    except yt_dlp.utils.DownloadError as err:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Search failed: {err}") from err
 
     results = []
     if info and "entries" in info:
         for entry in info["entries"]:
+            if entry is None:
+                continue
             results.append(
                 SearchResult(
                     title=entry.get("title"),
