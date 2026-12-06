@@ -30,8 +30,17 @@ class Broadcaster:
 
     def publish(self, room_id: int, event: dict) -> None:
         """Pushes event to every subscriber of room_id, from any thread."""
-        for sub in self._subs.get(room_id, ()):
-            sub.loop.call_soon_threadsafe(sub.queue.put_nowait, event)
+        subs = self._subs.get(room_id)
+        if not subs:
+            return
+        dead = []
+        for sub in list(subs):
+            try:
+                sub.loop.call_soon_threadsafe(sub.queue.put_nowait, event)
+            except RuntimeError:
+                dead.append(sub)
+        for sub in dead:
+            subs.discard(sub)
 
     def unsubscribe(self, room_id: int, queue: asyncio.Queue[dict]) -> None:
         """Drops the subscriber that owns queue."""
