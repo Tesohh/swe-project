@@ -86,7 +86,6 @@ def test_unsubscribe_one_keeps_the_other():
     assert asyncio.run(run()) == (True, {"n": 1})
 
 
-@pytest.mark.xfail(strict=True, reason="bug: publish to a closed loop raises, the route gives 500")
 def test_closed_loop_subscriber_does_not_break_route(client, monkeypatch):
     monkeypatch.setattr(events, "_subs", {})
     room_id = create_room(client)
