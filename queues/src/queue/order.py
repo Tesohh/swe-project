@@ -179,7 +179,13 @@ def move(session: Session, room_id: int, item_id: int, position: int) -> QueueIt
         if entry_id not in ids:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Entry {item_id} is {entry.state}, not in the order")
 
-        index = max(0, min(position, len(ids) - 1))
+        current = current_entry(session, room_id)
+        if current is not None and current.id == entry_id:
+            # the entry that plays keeps slot 0
+            return entry
+
+        first_slot = 1 if current is not None else 0
+        index = max(first_slot, min(position, len(ids) - 1))
         ids.remove(entry_id)
         ids.insert(index, entry_id)
         _renumber(session, room_id, ids)

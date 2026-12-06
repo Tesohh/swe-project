@@ -480,7 +480,6 @@ def started(client, room, three) -> list[int]:
     return three
 
 
-@pytest.mark.xfail(strict=True, reason="bug: move puts an entry in front of the playing entry, next starts the wrong track")
 def test_move_in_front_of_playing_then_next(client, room, started):
     a, _, c = started
     assert host_put(client, f"/room/{room}/queue/move/{c}", json={"position": 0}).status_code == 200
@@ -491,7 +490,6 @@ def test_move_in_front_of_playing_then_next(client, room, started):
     check_invariants(room)
 
 
-@pytest.mark.xfail(strict=True, reason="bug: move takes the playing entry out of slot 0, next skips an entry")
 def test_move_playing_entry_down_then_next(client, room, started):
     a, b, _ = started
     assert host_put(client, f"/room/{room}/queue/move/{a}", json={"position": 2}).status_code == 200
