@@ -17,6 +17,17 @@ class ErrorDetail(BaseModel):
     detail: str
 
 
+class TaggerResultPayload(BaseModel):
+    """What the tagger reported for the audio of a song. The embedding is left out, see /internal/songs/embeddings."""
+
+    p_music: float
+    quality: str
+    genres: dict[str, float]
+    moods: dict[str, float]
+    energy: float
+    windows: int
+
+
 class SongPayload(BaseModel):
     """A song row as a client sees it, plus the file name the audio is saved under."""
 
@@ -28,9 +39,7 @@ class SongPayload(BaseModel):
     source_id: str | None
     source_url: str | None
     found_by: str | None
-    genre: str | None
-    mood: str | None
-    quality: str | None
+    tagger_result: TaggerResultPayload | None  # null until the tagger scored the song
     filename: str | None
 
 

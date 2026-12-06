@@ -1,3 +1,13 @@
+/** what the tagger reported for the audio of a song */
+export interface TaggerResult {
+	p_music: number
+	quality: string
+	genres: Record<string, number>
+	moods: Record<string, number>
+	energy: number
+	windows: number
+}
+
 export interface Song {
 	id: number
 	title: string
@@ -6,9 +16,7 @@ export interface Song {
 	duration: number | null
 	source_id: string | null
 	source_url: string | null
-	genre: string | null
-	mood: string | null
-	quality: string | null
+	tagger_result: TaggerResult | null // null until the tagger scored the song
 	filename: string | null
 }
 

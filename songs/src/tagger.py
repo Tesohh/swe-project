@@ -5,22 +5,24 @@ The tagger is slow and may be down. A failure never blocks a download: the song 
 
 import asyncio
 import logging
+import math
 from pathlib import Path
 
 import httpx
 from common.http import base_url
 from sqlmodel import Session
 
-from src.models import Song
+from src.models import EMBEDDING_DIM, Song, TaggerResult
 
 log = logging.getLogger(__name__)
 
 TAGGER_TIMEOUT_SECONDS = 120.0
 MIN_P_MUSIC = 0.5  # below this the audio is not music
+TOP_K = 3  # genres and moods kept per song
 
 
 async def tag_song(session: Session, song: Song, path: Path, media_type: str) -> None:
-    """Stores genre, mood and quality of song, as the tagger reports them for its audio file at path."""
+    """Stores the tagger result of the audio file at path as the TaggerResult of song."""
     url = f"{base_url('INFERENCE_TAGGER_BASE', 'http://inference:8000')}/analyze"
     try:
         audio = await asyncio.to_thread(path.read_bytes)
@@ -28,20 +30,30 @@ async def tag_song(session: Session, song: Song, path: Path, media_type: str) ->
             response = await client.post(
                 url,
                 files={"file": (path.name, audio, media_type)},
-                params={"top_k": 1},
+                params={"top_k": TOP_K},
             )
         response.raise_for_status()
         result = response.json()
-        genre = next(iter(result["genre"]), None)
-        mood = next(iter(result["mood"]), None)
-        quality = "good" if result["p_music"] >= MIN_P_MUSIC else "not_music"
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as err:
+        tagger_result = TaggerResult(
+            p_music=float(result["p_music"]),
+            quality="good" if result["p_music"] >= MIN_P_MUSIC else "not_music",
+            genres={str(tag): float(p) for tag, p in result["genre"].items()},
+            moods={str(tag): float(p) for tag, p in result["mood"].items()},
+            energy=float(result["energy"]),
+            windows=int(result["windows"]),
+            embedding=[float(x) for x in result["embedding"]],
+        )
+        if len(tagger_result.embedding) != EMBEDDING_DIM:
+            raise ValueError(f"embedding has {len(tagger_result.embedding)} values, not {EMBEDDING_DIM}")
+        numbers = [tagger_result.p_music, tagger_result.energy, *tagger_result.genres.values(), *tagger_result.moods.values()]
+        # postgres rejects NaN and Infinity in vector and JSONB columns
+        if not all(map(math.isfinite, numbers + tagger_result.embedding)):
+            raise ValueError("tagger result has a value that is not finite")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as err:
         log.warning("could not tag song %s: %s", song.id, err)
         return
 
-    song.genre = genre
-    song.mood = mood
-    song.quality = quality
+    song.tagger_result = tagger_result
     session.add(song)
     session.commit()
     session.refresh(song)
