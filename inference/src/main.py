@@ -43,6 +43,8 @@ ALLOWED_MIME_TYPES = {
     "audio/webm",
     "video/webm",
     "audio/mp4",
+    "audio/aac",
+    "audio/opus",
 }
 
 

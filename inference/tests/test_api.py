@@ -70,13 +70,9 @@ def test_analyze_wrong_type_is_415(client, content_type):
 
 # values of MEDIA_TYPES in songs/src/download.py
 SONGS_MEDIA_TYPES = ["audio/mpeg", "audio/mp4", "audio/aac", "audio/opus", "audio/ogg", "audio/wav", "audio/webm", "audio/flac"]
-NOT_ALLOWED_BUG = pytest.mark.xfail(strict=True, reason="bug: songs sends this type but ALLOWED_MIME_TYPES does not have it (415)")
 
 
-@pytest.mark.parametrize(
-    "content_type",
-    [pytest.param(t, marks=NOT_ALLOWED_BUG) if t in ("audio/aac", "audio/opus") else t for t in SONGS_MEDIA_TYPES],
-)
+@pytest.mark.parametrize("content_type", SONGS_MEDIA_TYPES)
 def test_analyze_accepts_types_that_songs_sends(client, content_type):
     """songs/src/download.py MEDIA_TYPES sends these."""
     assert analyze(client, content_type=content_type).status_code == 200
