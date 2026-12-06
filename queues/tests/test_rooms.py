@@ -105,7 +105,6 @@ def test_create_with_empty_password_is_open(client):
     assert client.get(f"/room/{room_id}").json()["is_password_protected"] is False
 
 
-@pytest.mark.xfail(strict=True, reason="bug: edit hashes an empty password, create ignores it")
 def test_edit_with_empty_password_is_open(client):
     room_id = create_room(client)
     assert host_put(client, f"/room/edit/{room_id}", json={"password": ""}).status_code == 200

@@ -76,7 +76,7 @@ class EditRoomBody(BaseModel):
 
 @router.put("/edit/{room_id}", responses=errors(401, 403, 404, 409))
 def edit_room(session: src.db.SessionDep, user: CurrentUserDep, room_id: int, body: EditRoomBody) -> RoomCreated:
-    """Changes the name, password or description of room_id, host only. A field that is not sent stays the same."""
+    """Changes the name, password or description of room_id, host only. A field that is not sent stays the same. An empty password removes the password."""
     room = get_owned_room(session, room_id, user)
 
     if body.name is not None and body.name != room.name:
@@ -86,7 +86,7 @@ def edit_room(session: src.db.SessionDep, user: CurrentUserDep, room_id: int, bo
         room.name = body.name
 
     if body.password is not None:
-        room.password_hash = get_password_hash(body.password)
+        room.password_hash = get_password_hash(body.password) if body.password else None
 
     if body.description is not None:
         room.description = body.description
