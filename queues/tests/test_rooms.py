@@ -1,4 +1,3 @@
-import pytest
 from sqlmodel import select
 
 from src.models import QueueItem, Room, RoomBan, Vote

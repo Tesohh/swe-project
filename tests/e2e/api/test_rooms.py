@@ -1,6 +1,5 @@
 """Rooms in the queues service, with the user from the auth token."""
 
-import pytest
 
 from conftest import anonymous, unique
 
