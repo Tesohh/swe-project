@@ -17,7 +17,7 @@
 - `caddy` is the only gateway: the frontend talks to `/api/auth`, `/api/song`, `/api/room`. Services call each other directly (e.g. `http://songs:8000`), never through `caddy`
 - a service never reads the postgres of another service. It keeps ids and asks the other service over HTTP (`/internal/...` routes, which `caddy` does not route)
 - there is one `postgres` container per service (`postgres-auth`, `postgres-songs`, `postgres-queues`), each with its own volume. `adminer` can open all three
-  - there are no migrations (`create_all` only). After a model change, drop the volume of that database (eg. `docker volume rm <project>_postgres_songs_data`). `docker compose down -v` also deletes the other databases and the song files
+  - schema changes use `alembic` migrations (`<service>/src/migrations/versions`), run by `migrate()` at service start. After a model change, run `uv run alembic revision --autogenerate -m "<name>" --rev-id <next number>` in the service dir against a migrated database, then review the file (the file must not import runtime model code, and `uv run pytest` must pass `test_migrations_match_models`)
 - qr code system to join a room/queue
 
 # Frontend
