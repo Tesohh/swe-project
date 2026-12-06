@@ -53,3 +53,28 @@ Run both suites (the stack and its volumes are removed after):
 ```
 
 Run one suite with `./tests/e2e/run.sh api` or `./tests/e2e/run.sh ui`. Set `KEEP=1` to keep the stack up after the run.
+
+# Database migrations
+
+`auth`, `songs` and `queues` each have their own `alembic` history in `<service>/src/migrations/versions`.
+A service runs `alembic upgrade head` on its own database when it starts.
+
+Create a migration after you change `<service>/src/models.py`:
+
+```sh
+cd <service>
+DATABASE_URL=postgresql://root:root@localhost:5432/<db> uv run alembic revision --autogenerate -m "message"
+```
+
+The database must be at `head` first. Check the generated file, then commit it.
+
+Run migrations by hand (docker-compose does this at startup):
+
+```sh
+docker compose exec <service> python -c "import src.db; src.db.migrate()"
+```
+
+Or from a service dir with `DATABASE_URL` set: `uv run alembic upgrade head`.
+
+A database made before migrations existed has the tables but no history.
+Remove its volume (`docker compose down -v`), or run `uv run alembic stamp 0001` once.
