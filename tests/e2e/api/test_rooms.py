@@ -1,6 +1,5 @@
 """Rooms in the queues service, with the user from the auth token."""
 
-import pytest
 
 from conftest import anonymous, unique
 
@@ -85,7 +84,6 @@ def test_edit_sets_password_and_keeps_other_fields(host):
     assert room == {"id": room_id, "name": name, "user_id": host.id, "description": "beach party", "is_password_protected": True}
 
 
-@pytest.mark.xfail(strict=True, reason="bug: edit with an empty password makes the room protected, create does not")
 def test_edit_with_empty_password_is_not_protected(host):
     room_id = host.create_room()
     assert host.client.put(f"/api/room/edit/{room_id}", json={"password": ""}).status_code == 200
