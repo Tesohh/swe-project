@@ -190,7 +190,6 @@ def test_tagger_base_from_env(client, tagger, monkeypatch):
     assert tagger["analyze"].call_count == 0
 
 
-@pytest.mark.xfail(strict=True, reason="bug: OSError from read_bytes in the tagger is not caught")
 def test_tagger_read_error_keeps_song_untagged(client, tagger, monkeypatch):
     def fail(self):
         raise OSError("disk error")

@@ -49,7 +49,7 @@ async def tag_song(session: Session, song: Song, path: Path, media_type: str) ->
         # postgres rejects NaN and Infinity in vector and JSONB columns
         if not all(map(math.isfinite, numbers + tagger_result.embedding)):
             raise ValueError("tagger result has a value that is not finite")
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as err:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, OSError) as err:
         log.warning("could not tag song %s: %s", song.id, err)
         return
 
