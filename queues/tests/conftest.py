@@ -105,9 +105,7 @@ def fake_song(song_id: int) -> dict:
         "source_id": str(song_id),
         "source_url": song_url(song_id),
         "found_by": song_url(song_id),
-        "genre": None,
-        "mood": None,
-        "quality": None,
+        "tagger_result": None,
         "filename": f"{song_id}.mp3",
     }
 
