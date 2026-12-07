@@ -11,7 +11,7 @@ from sqlmodel import col, select
 
 import src.db
 from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, song_file, song_or_404
-from src.models import Song
+from src.models import Song, TaggerResult
 
 router = APIRouter(prefix="/song")
 
@@ -62,6 +62,17 @@ class SearchResponse(Status):
 SEARCH_LIMIT = 5  # results of one search
 
 
+def _by_certainty(scores: dict[str, float]) -> dict[str, float]:
+    # JSONB does not keep key order, so sort again
+    return dict(sorted(scores.items(), key=lambda item: -item[1]))
+
+
+def tagger_payload(result: TaggerResult) -> TaggerResultPayload:
+    """The tagger result a client sees, genres and moods sorted by certainty desc."""
+    payload = TaggerResultPayload.model_validate(result, from_attributes=True)
+    return payload.model_copy(update={"genres": _by_certainty(payload.genres), "moods": _by_certainty(payload.moods)})
+
+
 def song_payload(song: Song, path: Path | None) -> SongPayload:
     """The row fields a client sees, plus the file name it is saved under."""
     return SongPayload(
@@ -73,9 +84,7 @@ def song_payload(song: Song, path: Path | None) -> SongPayload:
         source_id=song.source_id,
         source_url=song.source_url,
         found_by=song.found_by,
-        tagger_result=TaggerResultPayload.model_validate(song.tagger_result, from_attributes=True)
-        if song.tagger_result
-        else None,
+        tagger_result=tagger_payload(song.tagger_result) if song.tagger_result else None,
         filename=path.name if path else None,
     )
 

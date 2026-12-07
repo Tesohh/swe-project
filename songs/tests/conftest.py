@@ -179,6 +179,9 @@ def tagger():
     """Fake tagger. It answers TAG_RESULT unless a test changes the route."""
     import respx
 
+    import src.tagger
+
+    src.tagger._failed_at.clear()
     with respx.mock(assert_all_called=False) as router:
         router.post(TAGGER, name="analyze").respond(200, json=TAG_RESULT)
         yield router

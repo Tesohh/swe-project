@@ -238,7 +238,22 @@ def test_reused_song_is_not_tagged_again(client, tagger):
     assert tagger["analyze"].call_count == 1
 
 
-def test_reused_untagged_song_is_tagged_again(client, tagger):
+def test_reused_untagged_song_is_not_tagged_again_before_retry_time(client, tagger):
+    tagger["analyze"].respond(500)
+    assert download(client).json()["song"]["tagger_result"] is None
+    assert download(client).json()["song"]["tagger_result"] is None
+    assert tagger["analyze"].call_count == 1
+
+
+def test_genres_and_moods_are_sorted_by_certainty(client, tagger):
+    tagger["analyze"].respond(200, json={**TAG_RESULT, "genre": {"pop": 0.25, "rock": 0.8, "metal": 0.5}})
+    result = download(client).json()["song"]["tagger_result"]
+    assert list(result["genres"]) == ["rock", "metal", "pop"]
+    assert list(result["moods"]) == ["happy", "energetic", "calm"]
+
+
+def test_reused_untagged_song_is_tagged_again(client, tagger, monkeypatch):
+    monkeypatch.setattr("src.tagger.RETRY_AFTER_SECONDS", 0.0)
     tagger["analyze"].respond(500)
     assert download(client).json()["song"]["tagger_result"] is None
     tagger["analyze"].respond(200, json=TAG_RESULT)
