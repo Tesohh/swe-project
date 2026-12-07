@@ -13,7 +13,7 @@ from sqlmodel import select
 
 import src.db
 from src.models import Song
-from src.tagger import tag_song
+from src.tagger import retry_due, tag_song
 
 SONGS_DIR = Path("./songs")
 PARTIAL_SUFFIXES = (".part", ".partial", ".frag", ".ytdl")
@@ -155,8 +155,9 @@ def _download_song(session: src.db.SessionDep, query: str) -> tuple[Song, Path |
     existing = session.exec(select(Song).where(Song.source_url == url)).first()
     if existing is not None:
         ensure_file(existing)
-        # a song whose tagging failed before is tagged again
-        return existing, song_file(existing.id) if existing.tagger_result_id is None else None
+        # a song whose tagging failed before is tagged again, after RETRY_AFTER_SECONDS
+        retag = existing.tagger_result_id is None and retry_due(existing.id)
+        return existing, song_file(existing.id) if retag else None
 
     info = _extract_info(url)
 

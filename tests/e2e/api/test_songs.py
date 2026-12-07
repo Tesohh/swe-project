@@ -9,6 +9,9 @@ def test_download_stores_song():
     assert song["source_url"] == media_url(1)
     assert song["title"] == "tone-1"
     assert song["filename"].startswith(f"{song['id']}.")
+    # inference does not run in e2e, so the song stays untagged
+    assert song["tagger_result"] is None
+    assert not {"genre", "mood", "quality"} & song.keys()
 
 
 def test_same_url_reuses_song():
