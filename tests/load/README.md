@@ -32,6 +32,16 @@ Headless run with a report in `tests/load/reports`:
 LOCUST_HEADLESS=true LOCUST_USERS=50 LOCUST_SPAWN_RATE=5 LOCUST_RUN_TIME=2m docker compose -f tests/load/docker-compose.yml up --abort-on-container-exit
 ```
 
+### Rootless Podman
+
+In rootless Podman, `user: UID:GID` maps to a sub-UID, so Locust cannot write to `reports`. Add the Podman override. It runs Locust as container root, which is your host user in a rootless setup:
+
+```bash
+podman compose -f tests/load/docker-compose.yml -f tests/load/docker-compose.podman.yml up
+```
+
+Do not use the override with Docker or rootful Podman.
+
 The local services run `fastapi dev` (one process). The numbers show relative cost, not production speed.
 
 ## Run on another server
