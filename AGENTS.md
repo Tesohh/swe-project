@@ -43,3 +43,5 @@
   - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` does not run
   - the auth and guest cookies are `Secure`, so the API test client sends them by hand (`Client` in `tests/e2e/api/conftest.py`). A request with no auth cookie gets 403, not 401
   - each test makes its own users and rooms with unique names. There is no database reset between tests
+- Load tests are in `tests/load` (Locust). Run: `docker compose -f tests/load/docker-compose.yml up`. They target the local stack by default. `TARGET_HOST` and `CONFIRM_PROD=yes` select another server. See `tests/load/README.md`
+  - when an API route used in a load flow changes, update `tests/load/users.py` in the same change
