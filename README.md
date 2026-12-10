@@ -53,3 +53,5 @@ Run both suites (the stack and its volumes are removed after):
 ```
 
 Run one suite with `./tests/e2e/run.sh api` or `./tests/e2e/run.sh ui`. Set `KEEP=1` to keep the stack up after the run.
+
+- Load tests: in `tests/load` (Locust). They target the local stack by default and can target another server. See `tests/load/README.md`

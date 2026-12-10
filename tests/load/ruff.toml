@@ -1,0 +1,4 @@
+line-length = 160
+
+[lint.isort]
+known-first-party = ["lib", "users"]
