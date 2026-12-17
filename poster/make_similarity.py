@@ -91,6 +91,31 @@ def summarize(songs: list[dict], vectors: np.ndarray) -> dict:
     }
 
 
+def vectors_2d(songs: list[dict], vectors: np.ndarray) -> dict:
+    """Three songs as unit arrows in a 2D PCA view, with their true cosine to song A.
+
+    A: first song of QUERY_GENRES[0]. B: nearest to A. C: least similar to A.
+    The vectors are centered (mean song = origin), then projected on the first two components.
+    """
+    genres = [s["expect"] for s in songs]
+    a = genres.index(QUERY_GENRES[0])
+    sim = vectors @ vectors[a]
+    sim[a] = np.nan
+    b, c = int(np.nanargmax(sim)), int(np.nanargmin(sim))
+    centered = vectors - vectors.mean(axis=0)
+    _, _, components = np.linalg.svd(centered, full_matrices=False)
+    coords = centered @ components[:2].T
+
+    def entry(i: int, with_cos: bool) -> dict:
+        x, y = coords[i] / np.linalg.norm(coords[i])
+        out = {"artist": artist(songs[i]), "query": songs[i]["query"], "genre": genres[i], "x": round(float(x), 4), "y": round(float(y), 4)}
+        if with_cos:
+            out["cos"] = round(float(vectors[i] @ vectors[a]), 3)
+        return out
+
+    return {"a": entry(a, False), "b": entry(b, True), "c": entry(c, True)}
+
+
 def main() -> None:
     from ml.evaluate import load_songs
 
@@ -98,26 +123,30 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, default=None, help="local .safetensors or .pt, default: Hugging Face")
     parser.add_argument("--fetch", action="store_true", help="download missing test audio with yt-dlp")
     parser.add_argument("--from-embeddings", action="store_true", help="skip the model, read saved vectors")
-    parser.add_argument("--demo", action="store_true", help="random vectors, writes demo_similarity.json only")
+    parser.add_argument("--demo", action="store_true", help="random vectors, writes demo_*.json only")
     args = parser.parse_args()
     DATA.mkdir(exist_ok=True)
     songs = load_songs()
     if args.demo:
         kept, vectors = demo_songs(songs)
         out = DATA / "demo_similarity.json"
+        vec_out = DATA / "demo_vectors2d.json"
     elif args.from_embeddings:
         saved = np.load(EMBEDDINGS, allow_pickle=False)
         by_file = {s["file"]: s for s in songs}
         kept, vectors = [by_file[f] for f in saved["files"]], saved["vectors"]
         out = DATA / "similarity.json"
+        vec_out = DATA / "vectors2d.json"
     else:
         kept, vectors = embed_songs(songs, args.checkpoint, args.fetch)
         np.savez_compressed(EMBEDDINGS, files=[s["file"] for s in kept], vectors=vectors.astype(np.float16))
         vectors = vectors.astype(np.float16).astype(np.float32)
         vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
         out = DATA / "similarity.json"
+        vec_out = DATA / "vectors2d.json"
     result = summarize(kept, vectors)
     out.write_text(json.dumps(result, separators=(",", ":")))
+    vec_out.write_text(json.dumps(vectors_2d(kept, vectors), separators=(",", ":")))
     print(f"wrote {out}: {result['n']} songs, nearest song same genre {result['nn_same_genre_top1']:.0%} (top-3 {result['nn_same_genre_top3']:.0%})")
     print(f"mean similarity: same genre {result['mean_sim_same_genre']}, other genre {result['mean_sim_other_genre']}")
     for q in result["queries"]:

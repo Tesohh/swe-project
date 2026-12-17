@@ -1,211 +1,156 @@
 // A1 project poster. Text: text.json. Numbers: ml/hf/MODEL_CARD.md
+#import "style.typ": *
+#import "arrows.typ": *
+#import "results.typ": results
+
 #let t = json("text.json")
-// similarity data is optional: build.py passes its path with --input sim=...
+// optional data, build.py passes the paths with --input
 #let sim = if "sim" in sys.inputs { json(sys.inputs.sim) } else { none }
+#let vec = if "vec" in sys.inputs { json(sys.inputs.vec) } else { none }
+#let show-results = "results" in sys.inputs
 
-#let blue = rgb("#0080E6")
-#let navy = rgb("#10203A")
-#let paper = rgb("#F4F6FA")
-#let amber = rgb("#F5A524")
-#let mute = rgb("#5B6779")
-#let body = 30pt
-
-// placeholders: names and course line go here, they are not counted as poster words
-#let team = "Team: Name 1, Name 2, Name 3, Name 4"
-#let course = "Coding Capstone, unibz"
+// placeholders and names are not counted as poster words
+#let project = "PROJECT NAME"
+#let names = ("Simone Tesini", "Francesco DeCarlo")
 
 #set page(width: 594mm, height: 841mm, margin: 0mm, fill: paper)
 #set text(font: ("Inter", "DejaVu Sans"), size: body, fill: navy)
-#set par(leading: 0.55em)
+#set par(leading: 0.5em)
 
-#let heading-box(msg) = text(size: 36pt, weight: "bold", fill: navy, msg)
-#let caption(msg) = text(size: 26pt, fill: mute, msg)
-
-#let fmt2(x) = {
-  let c = int(calc.round(x * 100))
-  if c >= 100 { "1.00" } else if c < 10 { "0.0" + str(c) } else { "0." + str(c) }
-}
-
-#let arrow = box(width: 14mm, height: 30mm, polygon(
-  fill: blue, (0mm, 8mm), (12mm, 8mm), (12mm, 0mm), (22mm, 15mm), (12mm, 30mm), (12mm, 22mm), (0mm, 22mm),
-))
-
-#let node(label, sub: none, fill: white, ink: navy, h: 14mm) = block(
-  width: 100%, height: h, fill: fill, radius: 5mm, inset: (x: 8mm), stroke: none,
-  align(horizon + left, {
-    text(size: 30pt, weight: "bold", fill: ink, label)
-    if sub != none { linebreak(); text(size: 26pt, fill: ink.transparentize(15%), sub) }
-  }),
-)
+#let inner = 25mm
 
 // header
-#block(width: 100%, fill: blue, inset: (x: 25mm, top: 12mm, bottom: 6mm), {
-  text(size: 92pt, weight: "bold", fill: white, tracking: -1pt, t.title)
-  v(-6mm)
-  text(size: 46pt, fill: white, t.question)
-  v(1mm)
-  text(size: body, fill: white, [*#t.why_h.* #t.why])
-  v(1mm)
-  text(size: 26pt, fill: white.transparentize(10%), [#team #h(8mm) #course])
-})
-
-#block(width: 100%, inset: (x: 25mm, top: 8mm, bottom: 8mm), {
-  // wie: hero graphic
-  heading-box(t.g1_h)
-  v(6mm)
-  block(width: 100%, height: 108mm, fill: white, radius: 8mm, inset: 12mm, {
-    grid(columns: (60mm, 20mm, 86mm, 20mm, 1fr), align: horizon, column-gutter: 4mm,
-      stack(spacing: 5mm,
-        image("assets/spectrogram.png", width: 60mm, height: 60mm, fit: "stretch"),
-        text(size: 30pt, weight: "bold", t.nodes.spec),
-      ),
-      arrow,
-      block(width: 100%, height: 86mm, fill: navy, radius: 6mm, inset: 8mm,
-        align(center + horizon, {
-          text(size: 36pt, weight: "bold", fill: white, t.nodes.trunk)
-          linebreak()
-          text(size: 28pt, fill: white.transparentize(15%), t.nodes.trunk_sub)
-        })),
-      arrow,
-      stack(spacing: 3mm,
-        node(t.nodes.music, fill: blue.lighten(78%)),
-        node(t.nodes.genre, fill: blue.lighten(78%)),
-        node(t.nodes.mood, fill: blue.lighten(78%)),
-        node(t.nodes.energy, fill: blue.lighten(78%)),
-        node(t.nodes.vector, fill: blue, ink: white),
-      ),
-    )
-  })
-  v(4mm)
-  caption(t.g1_cap)
-  v(8mm)
-
-  // was: two charts
-  grid(columns: (1fr, 1fr), column-gutter: 14mm,
-    {
-      // G2
-      heading-box(t.g2_h)
-      v(6mm)
-      let scale = 64mm
-      let bar(v, c) = block(width: 38mm, height: v * scale, fill: c, radius: (top: 3mm))
-      block(width: 100%, height: 118mm, fill: white, radius: 8mm, inset: 12mm, {
-        grid(columns: (1fr, 1fr), column-gutter: 10mm, align: bottom,
-          ..for (key, a, b) in (("easy", 0.76, 0.91), ("hard", 0.69, 0.89)) {
-            (stack(dir: ttb,
-              grid(columns: (1fr, 1fr), column-gutter: 4mm, align: bottom + center,
-                stack(dir: ttb, spacing: 3mm, text(size: 30pt, weight: "bold", [#calc.round(a * 100)%]), bar(a, blue.lighten(35%))),
-                stack(dir: ttb, spacing: 3mm, text(size: 30pt, weight: "bold", [#calc.round(b * 100)%]), bar(b, blue)),
-              ),
-              v(4mm),
-              grid(columns: (1fr, 1fr), column-gutter: 4mm, align: center,
-                text(size: 26pt, t.g2_labels.top1), text(size: 26pt, t.g2_labels.top3)),
-              v(5mm),
-              align(center, text(size: 32pt, weight: "bold", t.g2_labels.at(key))),
-            ),)
-          },
-        )
-      })
-      v(4mm)
-      caption(t.g2_cap)
-    },
-    {
-      // G3
-      heading-box(t.g3_h)
-      v(6mm)
-      let rows = (("folk", 1.00, false), ("ring", 0.75, true), ("speechmusic", 0.64, true), ("foreign", 0.52, true),
-        ("talk", 0.25, false), ("fx", 0.21, false), ("crowd", 0.09, false), ("applause", 0.07, false), ("nature", 0.03, false))
-      let full = 100mm
-      block(width: 100%, height: 118mm, fill: white, radius: 8mm, inset: 12mm, {
-        grid(columns: (auto, 1fr), column-gutter: 6mm, row-gutter: 2mm, align: horizon + left,
-          ..for (k, v, weak) in rows {
-            (text(size: 26pt, t.g3_groups.at(k)),
-             block(width: 100%, height: 9mm, {
-               place(left + horizon, block(width: v * full, height: 8mm, fill: if weak { amber } else { blue }, radius: (right: 2mm)))
-               place(left + horizon, dx: v * full + 3mm, text(size: 26pt, weight: "bold", fmt2(v)))
-             }),)
-          },
-        )
-      })
-      v(4mm)
-      caption(t.g3_cap)
-    },
+#block(width: 100%, fill: purple, inset: (x: inner, top: 14mm, bottom: 12mm), {
+  grid(columns: (1fr, auto), align: (left + horizon, right + horizon),
+    text(size: 96pt, weight: "bold", tracking: -1pt, project),
+    text(size: 36pt, weight: "bold", names.join(linebreak())),
   )
-  v(5mm)
-
-  // vector similarity: ranked neighbors and heatmap (only with data)
-  if sim != none {
-    heading-box(t.g4_h)
-    v(5mm)
-    block(width: 100%, height: 96mm, fill: white, radius: 8mm, inset: 10mm, {
-      let genre-color(g, q) = if g == q { blue } else { amber }
-      let side = 76mm
-      grid(columns: (1fr, side), column-gutter: 12mm, align: (left + top, right + top),
-        stack(spacing: 4mm,
-          grid(columns: (1fr, 1fr), column-gutter: 10mm,
-            ..for q in sim.queries {
-              (block(width: 100%, {
-                text(size: 30pt, weight: "bold", [#q.artist])
-                v(1mm)
-                grid(columns: (70mm, 1fr), row-gutter: 1.5mm, align: horizon + left,
-                  ..for n in q.neighbors {
-                    (text(size: 26pt, n.artist),
-                     block(width: 100%, height: 9mm, {
-                       place(left + horizon, block(width: n.score * 52mm, height: 8mm, fill: genre-color(n.genre, q.genre), radius: (right: 2mm)))
-                       place(left + horizon, dx: n.score * 52mm + 2mm, text(size: 26pt, weight: "bold", fmt2(n.score)))
-                     }),)
-                  },
-                )
-              }),)
-            },
-          ),
-          line(length: 100%, stroke: 0.5mm + paper),
-          grid(columns: (auto, 1fr), column-gutter: 8mm, align: horizon,
-            text(size: 54pt, weight: "bold", fill: blue, [#calc.round(sim.nn_same_genre_top1 * 100)%]),
-            text(size: body, t.g4_stat),
-          ),
-        ),
-        {
-          let n = sim.matrix.len()
-          let cell = side / n
-          let off = sim.matrix.enumerate().map(((i, row)) => row.enumerate().filter(((j, _)) => j != i).map(((_, v)) => v)).flatten()
-          let lo = calc.min(..off)
-          let hi = calc.max(..off)
-          let ramp = gradient.linear(paper, blue, navy)
-          block(width: side, height: side, {
-            for (i, row) in sim.matrix.enumerate() {
-              for (j, v) in row.enumerate() {
-                let r = if i == j { 1.0 } else { calc.clamp((v - lo) / (hi - lo), 0.0, 1.0) }
-                place(top + left, dx: j * cell, dy: i * cell, rect(width: cell + 0.05mm, height: cell + 0.05mm, fill: ramp.sample(r * 100%), stroke: none))
-              }
-            }
-          })
-        },
-      )
-    })
-    v(3mm)
-    caption(t.g4_cap)
-    v(5mm)
-  }
-
-  // und jetzt
-  block(width: 100%, fill: navy, radius: 8mm, inset: 8mm, {
-    grid(columns: (1fr, auto), column-gutter: 16mm, align: horizon,
-      {
-        text(size: 44pt, weight: "bold", fill: white, t.now_h)
-        v(3mm)
-        set text(size: body, fill: white)
-        list(marker: text(fill: amber, [#sym.bullet]), t.now_result, t.now_limit, t.now_next)
-      },
-      grid(columns: 2, column-gutter: 10mm, align: center,
-        ..for (file, label) in (("assets/qr_code.svg", t.qr_code), ("assets/qr_model.svg", t.qr_model)) {
-          (stack(spacing: 4mm,
-            block(fill: white, inset: 4mm, radius: 3mm, image(file, width: 28mm)),
-            text(size: 28pt, weight: "bold", fill: white, label)),)
-        },
-      ),
-    )
-  })
-  v(6mm)
-  // sources
-  text(size: 24pt, fill: mute)[Sources: Gong et al., AST, Interspeech 2021. Bogdanov et al., MTG-Jamendo dataset, 2019.]
+  v(-2mm)
+  text(size: 44pt, t.question)
 })
+
+#let outline = 0.9mm + navy
+
+// one output of the tagger: arrow plus label
+#let output(label, strong: false) = block(height: 22mm, width: 100%,
+  grid(columns: (26mm, 1fr), align: horizon + left,
+    arrow-right(w: 22mm, h: 12mm, fill: if strong { pink } else { navy }),
+    text(size: 32pt, weight: "bold", fill: if strong { pink } else { navy }, label),
+  ))
+
+// tagger pipeline, left column
+#let pipeline = stack(spacing: 4mm,
+  pad(left: 30mm, arrow-down(w: 16mm, h: 22mm)),
+  block(width: 100%, {
+    image("assets/spectrogram.png", width: 90mm, height: 90mm, fit: "stretch")
+    v(1mm)
+    text(size: 30pt, weight: "bold", t.flow.spec)
+  }),
+  pad(left: 30mm, arrow-down(w: 16mm, h: 22mm)),
+  grid(columns: (92mm, 1fr), column-gutter: 4mm, align: top,
+    block(width: 100%, height: 110mm, fill: navy, radius: 4mm, stroke: outline,
+      align(center + horizon, text(size: 38pt, weight: "bold", fill: white, t.flow.tagger))),
+    stack(output(t.flow.genre), output(t.flow.mood), output(t.flow.energy), output(t.flow.music), output(t.flow.vector, strong: true)),
+  ),
+)
+
+#let signed(x) = (if x < 0 { "-" } else { "" }) + fmt2(calc.abs(x))
+
+// 2D view of three song vectors: real data (vec) or the schematic of the sketch
+#let vector-view = {
+  let real = vec != none
+  let songs = if real {
+    (
+      (name: vec.a.artist, x: vec.a.x, y: vec.a.y, cos: none),
+      (name: vec.b.artist, x: vec.b.x, y: vec.b.y, cos: vec.b.cos),
+      (name: vec.c.artist, x: vec.c.x, y: vec.c.y, cos: vec.c.cos),
+    )
+  } else {
+    (
+      (name: t.vec_labels.a, x: 0.5, y: 0.86, cos: none),
+      (name: t.vec_labels.b, x: 0.82, y: 0.57, cos: none),
+      (name: t.vec_labels.c, x: -0.4, y: -0.92, cos: none),
+    )
+  }
+  let w = 275mm
+  let h = 205mm
+  let cx = w / 2
+  let cy = h / 2
+  let r = 64mm
+  block(width: w, height: h, fill: white, radius: 6mm, stroke: outline, {
+    // axes
+    place(top + left, line(start: (10mm, cy), end: (w - 10mm, cy), stroke: 0.7mm + mute))
+    place(top + left, line(start: (cx, 10mm), end: (cx, h - 10mm), stroke: 0.7mm + mute))
+    let unit(s) = {
+      let len = calc.sqrt(s.x * s.x + s.y * s.y)
+      (s.x / len, -s.y / len)  // page y points down
+    }
+    let dirs = songs.map(unit)
+    // A and B point the same way: push their labels to opposite sides of the pair
+    let close = dirs.at(0).at(0) * dirs.at(1).at(0) + dirs.at(0).at(1) * dirs.at(1).at(1) > 0.9
+    let normal(i) = {
+      let (ux, uy) = dirs.at(i)
+      if i < 2 and close {
+        let (vx, vy) = dirs.at(1 - i)
+        let (px, py) = (-uy, ux)
+        let sign = if px * vx + py * vy > 0 { -1 } else { 1 }
+        (sign * px, sign * py)
+      } else { (ux, uy) }
+    }
+    for (i, s) in songs.enumerate() {
+      let (ux, uy) = dirs.at(i)
+      let tx = cx + ux * r
+      let ty = cy + uy * r
+      let back = 13mm
+      let side = 6.5mm
+      place(top + left, line(start: (cx, cy), end: (tx - ux * back * 0.5, ty - uy * back * 0.5), stroke: 1.8mm + navy))
+      place(top + left, polygon(fill: navy,
+        (tx, ty),
+        (tx - ux * back - uy * side, ty - uy * back + ux * side),
+        (tx - ux * back + uy * side, ty - uy * back - ux * side),
+      ))
+      let (nx, ny) = normal(i)
+      let ax = tx + nx * 12mm
+      let ay = ty + ny * 12mm
+      let to-right = nx >= 0 and ax + 80mm <= w
+      let lx = if to-right { ax } else { calc.max(ax - 80mm, 3mm) }
+      let ly = calc.min(calc.max(ay - 11mm + ny * 10mm, 3mm), h - 28mm)
+      place(top + left, dx: lx, dy: ly, box(width: 80mm, align(if to-right { left } else { right }, {
+        text(size: 30pt, weight: "bold", fill: pink, s.name)
+        if s.cos != none { linebreak(); text(size: 26pt, fill: navy, signed(s.cos)) }
+      })))
+    }
+  })
+}
+
+// top row: audio icon, description, weights QR
+#v(10mm)
+#block(width: 100%, inset: (x: inner), {
+  grid(columns: (82mm, 1fr, 112mm), column-gutter: 12mm, align: horizon,
+    align(center, stack(spacing: 1mm,
+      text(font: "DejaVu Sans", size: 80pt, "\u{266A}"),
+      text(size: 30pt, weight: "bold", t.flow.audio))),
+    block(width: 100%, height: 56mm, fill: white, radius: 4mm, stroke: outline, inset: (x: 10mm),
+      align(horizon + left, stack(spacing: 3mm, ..t.desc.map(line => text(size: 30pt, line))))),
+    block(width: 100%, height: 56mm, fill: white, radius: 4mm, stroke: outline, inset: 5mm,
+      grid(columns: (1fr, auto), column-gutter: 4mm, align: horizon,
+        image("assets/qr_model.svg", width: 38mm),
+        text(size: 26pt, weight: "bold", t.weights))),
+  )
+  v(2mm)
+  grid(columns: (255mm, 1fr), column-gutter: 14mm, align: top,
+    pipeline,
+    stack(spacing: 4mm,
+      heading-box(t.vec_h),
+      vector-view,
+      caption(if vec != none { t.vec_cap_real } else { t.vec_cap_schematic }),
+    ),
+  )
+  if show-results {
+    v(8mm)
+    results(t.results, sim)
+  }
+})
+
+// sources, bottom left
+#place(bottom + left, dx: inner, dy: -14mm, text(size: 24pt, fill: mute)[Sources: Gong et al., AST, Interspeech 2021. Bogdanov et al., MTG-Jamendo dataset, 2019.])

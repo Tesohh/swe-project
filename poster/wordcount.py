@@ -1,4 +1,6 @@
-"""Count the poster words in text.json (names and sources are not in this file). Fails above 200."""
+"""Count the poster words in text.json (names and sources are not in this file). Fails above 200.
+
+Without --results the result charts text is not counted, same as in build.py."""
 
 import json
 import sys
@@ -20,6 +22,8 @@ def strings(node):
 
 def main() -> int:
     data = json.loads((Path(__file__).parent / "text.json").read_text())
+    if "--results" not in sys.argv:
+        data.pop("results")  # only on the poster with build.py --results
     total = sum(len(s.split()) for s in strings(data))
     print(f"{total} words (limit {LIMIT})")
     return 0 if total <= LIMIT else 1

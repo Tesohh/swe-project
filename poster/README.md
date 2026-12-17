@@ -13,6 +13,11 @@ Similarity panel (needs the test audio, so run it on a machine that can reach Yo
 - Then `python build.py` adds the panel. Without `similarity.json` the poster has no panel
 - `python build.py --demo` uses random vectors for a layout test only, never use that PDF
 
+Layout follows the hand sketch: header, pipeline on the left, description and weights QR on top, 2D vector view on the right, lower half free.
+- `python build.py --results` adds the result charts, the nearest-song panel and the conclusion in the lower half
+- `python wordcount.py --results` counts the words with them
+- Without `data/vectors2d.json` the 2D view is a schematic. `make_similarity.py` writes the real one (song A = first reggae song, B = nearest to A, C = least similar to A)
+
 Notes:
 - The text is in `text.json`, the layout in `poster.typ`. Font is Inter
 - The spectrogram is synthetic, pass `--audio <file>` to `make_assets.py` for a real song

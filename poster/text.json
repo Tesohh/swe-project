@@ -1,48 +1,59 @@
 {
-  "title": "One model tags every song",
   "question": "Can one audio model tag songs for a live queue?",
-  "why_h": "Nobody can check every uploaded song",
-  "why": "Bad uploads and wrong genres break the mood of a live queue.",
-  "g1_h": "One pass gives five answers",
-  "g1_cap": "Fine-tuned on 17,400 tracks in 55 minutes on one gaming GPU.",
-  "nodes": {
+  "desc": [
+    "Tags songs for a shared live queue.",
+    "One audio transformer, four outputs, one vector.",
+    "Fine-tuned in 55 minutes on one GPU."
+  ],
+  "flow": {
+    "audio": "Audio",
     "spec": "Spectrogram",
-    "trunk": "Audio transformer",
-    "trunk_sub": "86 M weights",
+    "tagger": "Tagger",
+    "genre": "Genre",
+    "mood": "Mood",
+    "energy": "Energy",
     "music": "Music or not",
-    "genre": "Genre, 21 classes",
-    "mood": "Mood, 11 classes",
-    "energy": "Energy, 0 to 1",
-    "vector": "Song vector, 768 numbers"
+    "vector": "768-number vector"
   },
-  "g2_h": "Right genre in top 3 for 9 of 10 songs",
-  "g2_cap": "Songs from artists not in training: 87 easy, 152 hard.",
-  "g2_labels": {
-    "easy": "Easy",
-    "hard": "Hard",
-    "top1": "Top 1",
-    "top3": "Top 3"
+  "vec_h": "Similar songs point the same way",
+  "vec_cap_real": "Simplified 2D view of song vectors. Numbers: true cosine.",
+  "vec_cap_schematic": "Schematic. Songs A and B sound alike, song C does not.",
+  "vec_labels": {
+    "a": "Song A",
+    "b": "Song B",
+    "c": "Song C"
   },
-  "g3_h": "Noise and talk score low, music high",
-  "g3_cap": "Mean music score per clip group. Amber: not reliable.",
-  "g3_groups": {
-    "folk": "Folk, solo instruments",
-    "ring": "Ringtones, jingles",
-    "speechmusic": "Music with speech",
-    "foreign": "Non-English speech",
-    "talk": "Podcast and talk",
-    "fx": "Sound effects",
-    "crowd": "Crowd, bar, street",
-    "applause": "Applause",
-    "nature": "Rain, ocean, birds"
-  },
-  "now_h": "Good enough to filter and rank",
-  "now_result": "Genre top 3: 89-91%. Music or not: 98.9%.",
-  "now_limit": "Limit: mood is weak (mAP 0.51).",
-  "now_next": "Next: smart shuffle from tags and vectors.",
-  "qr_code": "Code",
-  "qr_model": "Model",
-  "g4_h": "Nearest songs share the sound",
-  "g4_cap": "Cosine similarity of unseen songs, sorted by genre. Blue: same genre.",
-  "g4_stat": "of songs have a nearest song of the same genre"
+  "weights": "Weights",
+  "results": {
+    "g2_h": "Right genre in top 3 for 9 of 10 songs",
+    "g2_cap": "Songs from artists not in training: 87 easy, 152 hard.",
+    "g2_labels": {
+      "easy": "Easy",
+      "hard": "Hard",
+      "top1": "Top 1",
+      "top3": "Top 3"
+    },
+    "g3_h": "Noise and talk score low, music high",
+    "g3_cap": "Mean music score per clip group. Amber: not reliable.",
+    "g3_groups": {
+      "folk": "Folk, solo instruments",
+      "ring": "Ringtones, jingles",
+      "speechmusic": "Music with speech",
+      "foreign": "Non-English speech",
+      "talk": "Podcast and talk",
+      "fx": "Sound effects",
+      "crowd": "Crowd, bar, street",
+      "applause": "Applause",
+      "nature": "Rain, ocean, birds"
+    },
+    "now_h": "Good enough to filter and rank",
+    "now_result": "Genre top 3: 89-91%. Music or not: 98.9%.",
+    "now_limit": "Limit: mood is weak (mAP 0.51).",
+    "now_next": "Next: smart shuffle from tags and vectors.",
+    "qr_code": "Code",
+    "qr_model": "Model",
+    "g4_h": "Nearest songs share the sound",
+    "g4_cap": "Cosine similarity of unseen songs, sorted by genre. Blue: same genre.",
+    "g4_stat": "of songs have a nearest song of the same genre"
+  }
 }
