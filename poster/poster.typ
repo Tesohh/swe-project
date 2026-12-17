@@ -18,41 +18,58 @@
 #set par(leading: 0.5em)
 
 #let inner = 25mm
+#let gap = 14mm
+#let radius = 8mm
 
-// header
-#block(width: 100%, fill: purple, inset: (x: inner, top: 14mm, bottom: 12mm), {
-  grid(columns: (1fr, auto), align: (left + horizon, right + horizon),
-    text(size: 96pt, weight: "bold", tracking: -1pt, project),
-    text(size: 36pt, weight: "bold", names.join(linebreak())),
-  )
-  v(-2mm)
-  text(size: 44pt, t.question)
+// white card with a soft shadow, height is fixed
+#let card(height, inset: 14mm, fill: white, body) = layout(size => {
+  let w = size.width
+  block(width: w, height: height, {
+    for i in range(0, 5) {
+      let grow = i * 1.6mm
+      place(top + left, dx: -grow, dy: 2.5mm - grow, rect(
+        width: w + 2 * grow, height: height + 2 * grow, radius: radius + grow,
+        fill: rgb(60, 20, 110, 12), stroke: none))
+    }
+    block(width: w, height: height, fill: fill, radius: radius, inset: inset, body)
+  })
 })
 
-#let outline = 0.9mm + navy
+// header
+#block(width: 100%, fill: gradient.linear(purple-soft, purple-mid, angle: 15deg), inset: (x: inner, top: 20mm, bottom: 18mm), {
+  grid(columns: (1fr, auto), align: (left + horizon, right + horizon),
+    text(size: 120pt, weight: "bold", tracking: -1.5pt, project),
+    text(size: 40pt, weight: "semibold", names.join(linebreak())),
+  )
+  v(5mm)
+  box(fill: white.transparentize(25%), radius: 30mm, inset: (x: 14mm, y: 6mm), text(size: 44pt, weight: "medium", t.question))
+})
+#rect(width: 100%, height: 4mm, fill: purple, stroke: none)
 
-// one output of the tagger: arrow plus label
-#let output(label, strong: false) = block(height: 22mm, width: 100%,
-  grid(columns: (26mm, 1fr), align: horizon + left,
-    arrow-right(w: 22mm, h: 12mm, fill: if strong { pink } else { navy }),
-    text(size: 32pt, weight: "bold", fill: if strong { pink } else { navy }, label),
-  ))
-
-// tagger pipeline, left column
-#let pipeline = stack(spacing: 4mm,
-  pad(left: 30mm, arrow-down(w: 16mm, h: 22mm)),
-  block(width: 100%, {
-    image("assets/spectrogram.png", width: 90mm, height: 90mm, fit: "stretch")
-    v(1mm)
-    text(size: 30pt, weight: "bold", t.flow.spec)
-  }),
-  pad(left: 30mm, arrow-down(w: 16mm, h: 22mm)),
-  grid(columns: (92mm, 1fr), column-gutter: 4mm, align: top,
-    block(width: 100%, height: 110mm, fill: navy, radius: 4mm, stroke: outline,
-      align(center + horizon, text(size: 38pt, weight: "bold", fill: white, t.flow.tagger))),
-    stack(output(t.flow.genre), output(t.flow.mood), output(t.flow.energy), output(t.flow.music), output(t.flow.vector, strong: true)),
-  ),
+// one output of the tagger: small arrow, then a pill with a colored dot
+#let output(label, tone: purple, tint: purple-soft, strong: false) = grid(columns: (18mm, 1fr), align: horizon, column-gutter: 2mm,
+  arrow-right(w: 16mm, h: 10mm, fill: tone),
+  block(width: 100%, height: 42mm, fill: if strong { tone } else { tint.transparentize(40%) }, radius: 21mm, inset: (x: 10mm),
+    align(horizon + left, grid(columns: (11mm, 1fr), column-gutter: 5mm, align: horizon,
+      circle(radius: 4.5mm, fill: if strong { white } else { tone }),
+      text(size: if strong { 28pt } else { 30pt }, weight: "bold", fill: if strong { white } else { navy }, label)))),
 )
+
+#let pipeline = card(505mm, inset: 16mm, {
+  align(left, stack(spacing: 5mm,
+    box(clip: true, radius: 6mm, stroke: 0.6mm + purple-soft, image("assets/spectrogram.png", width: 238mm, height: 150mm, fit: "stretch")),
+    text(size: 30pt, weight: "bold", t.flow.spec),
+    pad(left: 34mm, arrow-down(w: 16mm, h: 30mm, fill: purple)),
+    grid(columns: (72mm, 1fr), column-gutter: 4mm, align: top,
+      block(width: 100%, height: 5 * 42mm + 4 * 9mm, radius: 8mm,
+        fill: gradient.linear(purple-dark, navy, angle: 90deg),
+        align(center + horizon, text(size: 40pt, weight: "bold", fill: white, t.flow.tagger))),
+      stack(spacing: 9mm,
+        output(t.flow.genre), output(t.flow.mood), output(t.flow.energy), output(t.flow.music),
+        output(t.flow.vector, tone: pink, strong: true)),
+    ),
+  ))
+})
 
 #let signed(x) = (if x < 0 { "-" } else { "" }) + fmt2(calc.abs(x))
 
@@ -72,20 +89,41 @@
       (name: t.vec_labels.c, x: -0.4, y: -0.92, cos: none),
     )
   }
-  let w = 275mm
-  let h = 205mm
+  let w = 236mm
+  let h = 395mm
   let cx = w / 2
   let cy = h / 2
-  let r = 64mm
-  block(width: w, height: h, fill: white, radius: 6mm, stroke: outline, {
-    // axes
-    place(top + left, line(start: (10mm, cy), end: (w - 10mm, cy), stroke: 0.7mm + mute))
-    place(top + left, line(start: (cx, 10mm), end: (cx, h - 10mm), stroke: 0.7mm + mute))
+  let r = 86mm
+  let lw = 100mm
+  block(width: w, height: h, {
+    // dotted grid, unit circle, axes
+    for k in range(-4, 5) {
+      place(top + left, line(start: (cx + k * 25mm, 0mm), end: (cx + k * 25mm, h), stroke: (paint: purple-soft, thickness: 0.5mm, dash: "dotted")))
+      place(top + left, line(start: (0mm, cy + k * 25mm), end: (w, cy + k * 25mm), stroke: (paint: purple-soft, thickness: 0.5mm, dash: "dotted")))
+    }
+    place(top + left, dx: cx - r, dy: cy - r, circle(radius: r, stroke: (paint: purple-mid, thickness: 0.6mm, dash: "dashed")))
+    place(top + left, line(start: (0mm, cy), end: (w, cy), stroke: 0.8mm + mute))
+    place(top + left, line(start: (cx, 0mm), end: (cx, h), stroke: 0.8mm + mute))
     let unit(s) = {
       let len = calc.sqrt(s.x * s.x + s.y * s.y)
       (s.x / len, -s.y / len)  // page y points down
     }
     let dirs = songs.map(unit)
+    // angle between A and B
+    let ta = calc.atan2(dirs.at(0).at(0), dirs.at(0).at(1)).rad()
+    let tb = calc.atan2(dirs.at(1).at(0), dirs.at(1).at(1)).rad()
+    let dt = tb - ta
+    if dt > calc.pi { dt -= 2 * calc.pi }
+    if dt < -calc.pi { dt += 2 * calc.pi }
+    let steps = 14
+    for k in range(0, steps) {
+      let a0 = ta + dt * k / steps
+      let a1 = ta + dt * (k + 1) / steps
+      place(top + left, line(
+        start: (cx + 30mm * calc.cos(a0), cy + 30mm * calc.sin(a0)),
+        end: (cx + 30mm * calc.cos(a1), cy + 30mm * calc.sin(a1)),
+        stroke: (paint: pink, thickness: 1.4mm, cap: "round")))
+    }
     // A and B point the same way: push their labels to opposite sides of the pair
     let close = dirs.at(0).at(0) * dirs.at(1).at(0) + dirs.at(0).at(1) * dirs.at(1).at(1) > 0.9
     let normal(i) = {
@@ -101,9 +139,9 @@
       let (ux, uy) = dirs.at(i)
       let tx = cx + ux * r
       let ty = cy + uy * r
-      let back = 13mm
-      let side = 6.5mm
-      place(top + left, line(start: (cx, cy), end: (tx - ux * back * 0.5, ty - uy * back * 0.5), stroke: 1.8mm + navy))
+      let back = 15mm
+      let side = 7.5mm
+      place(top + left, line(start: (cx, cy), end: (tx - ux * back * 0.6, ty - uy * back * 0.6), stroke: (paint: navy, thickness: 2mm, cap: "round")))
       place(top + left, polygon(fill: navy,
         (tx, ty),
         (tx - ux * back - uy * side, ty - uy * back + ux * side),
@@ -112,39 +150,41 @@
       let (nx, ny) = normal(i)
       let ax = tx + nx * 12mm
       let ay = ty + ny * 12mm
-      let to-right = nx >= 0 and ax + 80mm <= w
-      let lx = if to-right { ax } else { calc.max(ax - 80mm, 3mm) }
-      let ly = calc.min(calc.max(ay - 11mm + ny * 10mm, 3mm), h - 28mm)
-      place(top + left, dx: lx, dy: ly, box(width: 80mm, align(if to-right { left } else { right }, {
-        text(size: 30pt, weight: "bold", fill: pink, s.name)
-        if s.cos != none { linebreak(); text(size: 26pt, fill: navy, signed(s.cos)) }
-      })))
+      let to-right = nx >= 0 and ax + lw <= w
+      let lx = if to-right { ax } else { calc.max(ax - lw, 0mm) }
+      let ly = calc.min(calc.max(ay - 12mm + ny * 12mm, 0mm), h - 34mm)
+      place(top + left, dx: lx, dy: ly, box(width: lw, align(if to-right { left } else { right }, stack(spacing: 2mm,
+        box(fill: pink, radius: 10mm, inset: (x: 6mm, y: 2.5mm), text(size: 28pt, weight: "bold", fill: white, s.name)),
+        if s.cos != none { box(fill: white, stroke: 0.5mm + pink, radius: 10mm, inset: (x: 4mm, y: 1.5mm), text(size: 26pt, weight: "bold", signed(s.cos))) },
+      ))))
     }
   })
 }
 
-// top row: audio icon, description, weights QR
-#v(10mm)
+#let vector-card = card(505mm, inset: 12mm, stack(spacing: 6mm,
+  text(size: 32pt, weight: "bold", t.vec_h),
+  vector-view,
+  text(size: 26pt, fill: mute, if vec != none { t.vec_cap_real } else { t.vec_cap_schematic }),
+))
+
+// top row: audio, description, weights QR
+#v(16mm)
 #block(width: 100%, inset: (x: inner), {
-  grid(columns: (82mm, 1fr, 112mm), column-gutter: 12mm, align: horizon,
-    align(center, stack(spacing: 1mm,
-      text(font: "DejaVu Sans", size: 80pt, "\u{266A}"),
+  grid(columns: (80mm, 1fr, 125mm), column-gutter: gap, align: horizon,
+    align(center, stack(spacing: 3mm,
+      circle(radius: 28mm, fill: gradient.linear(purple-mid, purple, angle: 45deg),
+        align(center + horizon, text(font: "DejaVu Sans", size: 80pt, fill: white, "\u{266A}"))),
       text(size: 30pt, weight: "bold", t.flow.audio))),
-    block(width: 100%, height: 56mm, fill: white, radius: 4mm, stroke: outline, inset: (x: 10mm),
-      align(horizon + left, stack(spacing: 3mm, ..t.desc.map(line => text(size: 30pt, line))))),
-    block(width: 100%, height: 56mm, fill: white, radius: 4mm, stroke: outline, inset: 5mm,
-      grid(columns: (1fr, auto), column-gutter: 4mm, align: horizon,
-        image("assets/qr_model.svg", width: 38mm),
-        text(size: 26pt, weight: "bold", t.weights))),
+    card(90mm, inset: (x: 14mm), align(horizon + left, stack(spacing: 6mm,
+      ..t.desc.map(line => grid(columns: (9mm, 1fr), align: horizon, circle(radius: 2.6mm, fill: purple), text(size: 32pt, line)))))),
+    card(90mm, inset: 12mm, grid(columns: (auto, 1fr), column-gutter: 5mm, align: horizon,
+      image("assets/qr_model.svg", width: 58mm),
+      stack(spacing: 3mm, text(size: 28pt, weight: "bold", t.weights), rotate(180deg, arrow-right(w: 22mm, h: 12mm, fill: pink))))),
   )
-  v(2mm)
-  grid(columns: (255mm, 1fr), column-gutter: 14mm, align: top,
+  v(gap + 2mm)
+  grid(columns: (270mm, 1fr), column-gutter: gap, align: top,
     pipeline,
-    stack(spacing: 4mm,
-      heading-box(t.vec_h),
-      vector-view,
-      caption(if vec != none { t.vec_cap_real } else { t.vec_cap_schematic }),
-    ),
+    vector-card,
   )
   if show-results {
     v(8mm)

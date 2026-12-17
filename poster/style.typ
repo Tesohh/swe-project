@@ -1,9 +1,12 @@
 // shared colors and helpers
-#let purple = rgb("#DE9CF8")
+#let purple = rgb("#B02EF0")
+#let purple-soft = rgb("#E9C6FB")
+#let purple-mid = rgb("#C98BF3")
+#let purple-dark = rgb("#5B1A9E")
 #let pink = rgb("#E8336D")
 #let blue = rgb("#0080E6")
 #let navy = rgb("#10203A")
-#let paper = rgb("#F4F6FA")
+#let paper = rgb("#F7F5FB")
 #let amber = rgb("#F5A524")
 #let mute = rgb("#5B6779")
 #let body = 30pt
