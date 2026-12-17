@@ -15,10 +15,15 @@
     "energy": "Energy, 0 to 1",
     "vector": "Song vector, 768 numbers"
   },
-  "g2_h": "Right genre in the top 3 for 9 of 10 songs",
+  "g2_h": "Right genre in top 3 for 9 of 10 songs",
   "g2_cap": "Songs from artists not in training: 87 easy, 152 hard.",
-  "g2_labels": {"easy": "Easy", "hard": "Hard", "top1": "Top 1", "top3": "Top 3"},
-  "g3_h": "Noise and talk score low, music scores high",
+  "g2_labels": {
+    "easy": "Easy",
+    "hard": "Hard",
+    "top1": "Top 1",
+    "top3": "Top 3"
+  },
+  "g3_h": "Noise and talk score low, music high",
   "g3_cap": "Mean music score per clip group. Amber: not reliable.",
   "g3_groups": {
     "folk": "Folk, solo instruments",
@@ -36,5 +41,8 @@
   "now_limit": "Limit: mood is weak (mAP 0.51).",
   "now_next": "Next: smart shuffle from tags and vectors.",
   "qr_code": "Code",
-  "qr_model": "Model"
+  "qr_model": "Model",
+  "g4_h": "Nearest songs share the sound",
+  "g4_cap": "Cosine similarity of unseen songs, sorted by genre. Blue: same genre.",
+  "g4_stat": "of songs have a nearest song of the same genre"
 }
