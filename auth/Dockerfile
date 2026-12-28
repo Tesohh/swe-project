@@ -9,6 +9,7 @@ COPY common /srv/common
 COPY auth/pyproject.toml auth/uv.lock ./
 RUN uv sync --frozen --no-dev
 
+COPY auth/alembic.ini ./
 COPY auth/src ./src
 
 EXPOSE 8000

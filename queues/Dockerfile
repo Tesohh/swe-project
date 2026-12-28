@@ -9,6 +9,7 @@ COPY common /srv/common
 COPY queues/pyproject.toml queues/uv.lock ./
 RUN uv sync --frozen --no-dev
 
+COPY queues/alembic.ini ./
 COPY queues/src ./src
 
 EXPOSE 8000

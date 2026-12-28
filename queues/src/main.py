@@ -24,9 +24,9 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Creates the tables before the service takes requests."""
-    src.db.create_db_and_tables()
-    log.info("created db and tables")
+    """Runs the migrations before the service takes requests."""
+    src.db.migrate()
+    log.info("migrations done")
     yield
 
 

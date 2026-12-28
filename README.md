@@ -99,3 +99,64 @@ Run both suites (the stack and its volumes are removed after):
 Run one suite with `./tests/e2e/run.sh api` or `./tests/e2e/run.sh ui`. Set `KEEP=1` to keep the stack up after the run.
 
 - Load tests: in `tests/load` (Locust). They target the local stack by default and can target another server. See `tests/load/README.md`
+
+# Database migrations
+
+`auth`, `songs` and `queues` each have their own `alembic` history in `<service>/src/migrations/versions`.
+A service upgrades its own database to the newest migration when it starts. No manual step is necessary.
+
+## Add a migration
+
+Do this after each change of `<service>/src/models.py`. The postgres containers of the stack publish no port, so use an empty, temporary database:
+
+```sh
+docker run --rm -d --name swe-migrations -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432 pgvector/pgvector:pg16
+until docker exec swe-migrations pg_isready -q -h localhost; do sleep 1; done
+export DATABASE_URL=postgresql://postgres:postgres@localhost:55432/postgres
+
+cd <service>
+uv run alembic upgrade head
+uv run alembic revision --autogenerate -m "<name>" --rev-id <next number>
+uvx ruff check --fix .
+
+docker stop swe-migrations
+```
+
+- The numbers are `0001`, `0002` and so on, separate for each service
+- Use a new temporary database for each service
+- Read the new file before you commit it. `alembic` does not find changes of check constraints or of the condition of a partial index. Write these by hand
+- `uv run pytest` compares the migrated database with the models, and also finds these changes
+- Do not change a migration that is on `main`. Add a new one
+
+## Use alembic on the running stack
+
+```sh
+docker compose exec <service> uv run --no-sync alembic current
+docker compose exec <service> uv run --no-sync alembic upgrade head
+```
+
+## Reset an old database
+
+A database from before the migrations has tables but no history. The service then stops with the message "The database has tables but no migration history".
+Reset all three databases and the song files together. The file names are database ids, so old files would match new songs.
+
+**This deletes all users, rooms, queues and songs.**
+
+Local stack:
+
+```sh
+docker compose down
+# remove the files in .data/songs. The container does it, because the files can belong to root
+docker compose run --rm --no-deps songs find /srv/songs/songs -mindepth 1 -delete
+# <project> is the name of the repository directory by default, see `docker volume ls`
+docker volume rm <project>_postgres_auth_data <project>_postgres_songs_data <project>_postgres_queues_data
+docker compose up -d --build
+```
+
+Server: its compose file is not in this repository. Do the same steps with its volume names and its song directory:
+
+1. Stop the stack
+2. Remove all files in the directory that is mounted at `/srv/songs/songs`
+3. Remove the volumes of `postgres-auth`, `postgres-songs` and `postgres-queues`
+4. Set a new `JWT_SECRET_KEY`. A login token contains the user id and is valid for 2 hours, so an old token would match a new user
+5. Start the stack with the new images

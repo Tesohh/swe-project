@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Rooms, song queues, votes and live room events"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.20.1",
     "common",
     "fastapi[standard]==0.136.1",
     "psycopg2-binary==2.9.12",

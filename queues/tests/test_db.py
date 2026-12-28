@@ -1,44 +1,50 @@
+"""migrate() waits for postgres. The upgrade itself is a mock, see test_migrations.py for the real one."""
+
+from unittest.mock import MagicMock
+
 import pytest
+from alembic.util import CommandError
 from sqlalchemy.exc import OperationalError
-from sqlmodel import SQLModel
 
 import src.db
 
 
 def down() -> OperationalError:
-    return OperationalError("CREATE TABLE", {}, Exception("postgres is down"))
+    return OperationalError("SELECT 1", {}, Exception("postgres is down"))
 
 
 @pytest.fixture
-def sleeps(monkeypatch) -> list[float]:
-    calls: list[float] = []
-    monkeypatch.setattr(src.db.time, "sleep", calls.append)
-    return calls
+def sleep(monkeypatch) -> MagicMock:
+    sleep = MagicMock()
+    monkeypatch.setattr(src.db.time, "sleep", sleep)
+    return sleep
 
 
-def test_create_db_retries_then_succeeds(monkeypatch, sleeps):
-    calls: list[int] = []
-
-    def create_all(engine):
-        calls.append(1)
-        if len(calls) < 3:
-            raise down()
-
-    monkeypatch.setattr(SQLModel.metadata, "create_all", create_all)
-    src.db.create_db_and_tables(attempts=5)
-    assert len(calls) == 3
-    assert sleeps == [1, 1]
+def mock_upgrade(monkeypatch, side_effect) -> MagicMock:
+    upgrade = MagicMock(side_effect=side_effect)
+    monkeypatch.setattr(src.db.command, "upgrade", upgrade)
+    return upgrade
 
 
-def test_create_db_raises_after_last_attempt(monkeypatch, sleeps):
-    calls: list[int] = []
+def test_migrate_retries_then_succeeds(monkeypatch, sleep):
+    upgrade = mock_upgrade(monkeypatch, [down(), down(), None])
+    src.db.migrate(attempts=5)
+    assert upgrade.call_count == 3
+    assert sleep.call_count == 2
 
-    def create_all(engine):
-        calls.append(1)
-        raise down()
 
-    monkeypatch.setattr(SQLModel.metadata, "create_all", create_all)
+def test_migrate_raises_after_last_attempt(monkeypatch, sleep):
+    upgrade = mock_upgrade(monkeypatch, down())
     with pytest.raises(OperationalError):
-        src.db.create_db_and_tables(attempts=3)
-    assert len(calls) == 3
-    assert sleeps == [1, 1]
+        src.db.migrate(attempts=3)
+    assert upgrade.call_count == 3
+    # no sleep after the last attempt
+    assert sleep.call_count == 2
+
+
+def test_migrate_does_not_retry_a_migration_error(monkeypatch, sleep):
+    upgrade = mock_upgrade(monkeypatch, CommandError("no history"))
+    with pytest.raises(CommandError):
+        src.db.migrate(attempts=3)
+    assert upgrade.call_count == 1
+    assert sleep.call_count == 0
