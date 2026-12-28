@@ -8,6 +8,12 @@ def _base() -> str:
     return base_url("SONGS_BASE", "http://songs:8000")
 
 
+async def known_song_id(query: str) -> int | None:
+    """Id of the song that query names, or None if the songs service does not know it. Downloads nothing."""
+    response = await call("songs", "GET", f"{_base()}/internal/songs/lookup", params={"query": query})
+    return response.json()["song_id"]
+
+
 async def song_from_url(query: str) -> dict:
     """Payload of the song that query names. The songs service downloads it if it is new."""
     # a download can take long, so the timeout is long too

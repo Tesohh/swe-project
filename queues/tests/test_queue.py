@@ -11,7 +11,8 @@ from common.auth import TOKEN_COOKIE
 from sqlmodel import col, select
 
 from src.guest import GUEST_COOKIE
-from src.models import RoomBan, Vote
+from src.models import Room, RoomBan, Vote
+from src.queue import order as order_module
 from tests.conftest import GUEST, HOST, OTHER, fake_song, song_url
 from tests.helpers import (
     add_queued,
@@ -106,6 +107,43 @@ def test_request_banned_song_is_409(client, room):
     host_put(client, f"/room/{room}/queue/ban/1")
     assert request_song(client, room, 1).status_code == 409
     assert by_id(room) == {}
+
+
+def test_request_banned_song_is_refused_before_the_download(client, room, services):
+    services["lookup"].mock(return_value=httpx.Response(200, json={"song_id": 1}))
+    host_put(client, f"/room/{room}/queue/ban/1")
+    # another url form of song 1
+    response = client.post(f"/room/{room}/queue/request", json={"query": "https://youtu.be/one?si=x"})
+    assert (response.status_code, response.json()["detail"]) == (409, "Song is banned in this room")
+    assert services["lookup"].calls.last.request.url.params["query"] == "https://youtu.be/one?si=x"
+    assert services["from_url"].call_count == 0
+
+
+def test_song_banned_during_the_download_is_409(client, room, services, session):
+    def ban_then_answer(request):
+        order_module.ban(session, room, 1)
+        return httpx.Response(200, json={"song": fake_song(1)})
+
+    services["from_url"].mock(side_effect=ban_then_answer)
+    assert request_song(client, room, 1).status_code == 409
+    assert by_id(room) == {}
+
+
+def test_room_deleted_during_the_download_is_404(client, room, services, session):
+    def delete_then_answer(request):
+        session.delete(session.get(Room, room))
+        session.commit()
+        return httpx.Response(200, json={"song": fake_song(1)})
+
+    services["from_url"].mock(side_effect=delete_then_answer)
+    assert request_song(client, room, 1).status_code == 404
+
+
+def test_request_again_changes_a_downvote_to_an_upvote(client, room):
+    entry = add_requested(client, room, 1)
+    client.put(f"/room/{room}/queue/vote/{entry}", params={"direction": "down"})
+    add_requested(client, room, 1)
+    assert queue_of(client, room)["pending"][0]["score"] == 1
 
 
 def test_request_played_song_goes_back_to_end_of_order(client, room):

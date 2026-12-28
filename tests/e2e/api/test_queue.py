@@ -1,5 +1,7 @@
 """Queue flow across queues, songs and auth: request, accept, play, move, ban."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from conftest import media_url, order_ids, queued_room
@@ -167,6 +169,16 @@ def test_other_host_is_422(host, guest):
     response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "http://caddy/tone-1.mp3"})
     assert response.status_code == 422
     assert response.json()["detail"] == "Only YouTube urls are accepted"
+
+
+def test_parallel_requests_make_one_entry(host, make_guest):
+    room_id = host.create_room()
+    guests = [make_guest() for _ in range(4)]
+    with ThreadPoolExecutor(4) as pool:
+        responses = list(pool.map(lambda guest: guest.request(room_id, 3), guests))
+    assert [response.status_code for response in responses] == [201] * 4
+    assert len({response.json()["entry"]["id"] for response in responses}) == 1
+    assert guests[0].queue(room_id)["pending"][0]["score"] == 4
 
 
 def test_missing_source_is_400(host, guest):
