@@ -1,6 +1,7 @@
 # build context of the python services is the repo root
 .git
 .data
+**/cookies*.txt
 .env
 ml
 documentation

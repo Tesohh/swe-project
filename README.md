@@ -38,6 +38,50 @@ It is meant for
 - Resolve duplicates (even with similar songs)
 - "Smart shuffle" (order the queue in a smart way to avoid too much repetition and keep things interesting)
 
+# Song download settings
+
+Environment variables of the `songs` service:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SONG_EXTRA_HOSTS` | empty | comma list of hosts that are accepted in addition to YouTube. Only for tests, do not set it in production |
+| `YTDLP_COOKIES_FILE` | empty | path of a cookies file for `yt-dlp`. With no variable or no file, `yt-dlp` uses no cookies |
+
+A song can have a maximum of 30 minutes and 200 MB. Live streams, planned streams and playlists are refused.
+
+## YouTube cookies
+
+YouTube can refuse the server with "Sign in to confirm you're not a bot". Then the app shows "YouTube asks for a bot check". Cookies of a YouTube account can prevent this.
+
+Export the file:
+
+1. Make a separate YouTube account for the server. Do not use a personal account: YouTube can block an account that `yt-dlp` uses, and the file gives full access to the account
+2. Open a private browser window and log in to YouTube with that account
+3. In the same tab, open `https://www.youtube.com/robots.txt`. Keep no other YouTube tab open in this window
+4. Export the cookies of `youtube.com` in Netscape format to `cookies.txt`, with a browser extension that you trust
+5. Close the private window immediately and do not use that session again. If not, YouTube changes the cookies and the file stops working
+
+See also the [yt-dlp instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
+
+Install the file:
+
+- Local stack: save it as `.data/cookies/cookies.txt`. `docker-compose.yml` already mounts this directory
+- Server: its compose file is not in this repository. Copy the file to a directory on the server, permit only the owner to read it (`chmod 600`), and add this to the `songs` service:
+
+```yaml
+services:
+    songs:
+        volumes:
+            - /srv/swe-secrets/ytdlp:/run/ytdlp-cookies:ro
+        environment:
+            - YTDLP_COOKIES_FILE=/run/ytdlp-cookies/cookies.txt
+```
+
+- Mount the directory, not the file. Then a missing file does not stop the start, and a new file works with no restart
+- The mount can be read-only. Each `yt-dlp` call uses its own copy in memory and never changes the file
+- If the message comes back, export a new file and replace the old one
+- Never commit the file and never send it to other people
+
 # Tests
 
 - Unit tests: in `<service>/tests`, run with `uv run pytest` in the service dir. Other services are mocked

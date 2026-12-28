@@ -13,6 +13,8 @@ DB_NAME = "songs_test"
 
 os.environ["DATABASE_URL"] = make_url(TEST_DATABASE_URL).set(database=DB_NAME).render_as_string(hide_password=False)
 os.environ["JWT_SECRET_KEY"] = "test-secret"
+os.environ.pop("SONG_EXTRA_HOSTS", None)
+os.environ.pop("YTDLP_COOKIES_FILE", None)
 
 
 def _create_database() -> None:
@@ -90,7 +92,7 @@ TAGGER = "http://inference:8000/analyze"
 
 
 def video_url(video_id: str) -> str:
-    return f"https://youtube.example/watch?v={video_id}"
+    return f"https://www.youtube.com/watch?v={video_id}"
 
 
 class FakeYDL:
@@ -103,12 +105,14 @@ class FakeYDL:
     write_nothing: ClassVar[set[str]] = set()
     extract_calls: ClassVar[list[str]] = []
     download_calls: ClassVar[list[str]] = []
+    opts_used: ClassVar[list[dict]] = []
     search_result: ClassVar[dict | None] = None
     search_error: ClassVar[Exception | None] = None
     ext: ClassVar[str] = "mp3"
 
     def __init__(self, opts: dict):
         self.opts = opts
+        FakeYDL.opts_used.append(opts)
 
     def __enter__(self):
         return self
@@ -157,10 +161,13 @@ def ydl(monkeypatch, tmp_path):
     FakeYDL.write_nothing = set()
     FakeYDL.extract_calls = []
     FakeYDL.download_calls = []
+    FakeYDL.opts_used = []
     FakeYDL.search_result = None
     FakeYDL.search_error = None
     FakeYDL.ext = "mp3"
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    # the fake file is not real audio
+    monkeypatch.setattr(src.download, "_probe_duration", lambda path: 200.0)
     return FakeYDL
 
 

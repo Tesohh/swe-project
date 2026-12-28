@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import download, media_url, order_ids, queued_room
+from conftest import media_url, order_ids, queued_room
 
 
 def test_request_shows_song_and_user(host, guest):
@@ -162,6 +162,13 @@ def test_not_a_url_keeps_the_songs_error(host, guest):
     assert response.json()["detail"] == "Only a song url is accepted for now"
 
 
+def test_other_host_is_422(host, guest):
+    room_id = host.create_room()
+    response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "http://caddy/tone-1.mp3"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Only YouTube urls are accepted"
+
+
 def test_missing_source_is_400(host, guest):
     room_id = host.create_room()
     response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "http://media/missing.mp3"})
@@ -307,7 +314,7 @@ def test_paused_state_shows_in_queue(host, guest):
     assert [(e["id"], e["state"]) for e in queue["order"]] == [(ids[0], "paused"), (ids[1], "queued")]
 
 
-def test_ban_song_that_was_never_requested(host, guest):
+def test_ban_song_that_was_never_requested(host, guest, download):
     room_id = host.create_room()
     song_id = download(3)["id"]
     assert host.client.put(f"/api/room/{room_id}/queue/ban/{song_id}").status_code == 200

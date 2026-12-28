@@ -9,7 +9,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from queue import Empty, Queue
 
 import httpx
@@ -143,14 +143,6 @@ def queued_room(host: User, guest: Client, songs: list[int]) -> tuple[int, list[
     return room_id, ids
 
 
-def download(n: int) -> dict:
-    """Song row of media_url(n), downloaded through the gateway."""
-    with anonymous() as client:
-        response = client.post("/api/song/download", params={"url": media_url(n)})
-    assert response.status_code == 200, response.text
-    return response.json()["song"]
-
-
 WAIT_SECONDS = 10
 
 
@@ -254,3 +246,14 @@ def host(make_user) -> User:
 @pytest.fixture
 def guest(make_guest) -> Client:
     return make_guest()
+
+
+@pytest.fixture
+def download(make_user, make_guest) -> Callable[[int], dict]:
+    """download(n) is the song row of media_url(n), from a request in a room of another host."""
+
+    def _download(n: int) -> dict:
+        room_id = make_user("downloader").create_room()
+        return make_guest().request_ok(room_id, n)["song"]
+
+    return _download

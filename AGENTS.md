@@ -10,6 +10,9 @@
   - `auth`: users and login (jwt cookie). Postgres `postgres-auth`
   - `songs`: song catalog, downloads/strips songs with `yt-dlp`, streams audio. Postgres `postgres-songs` (`pgvector` image, for the tagger embeddings)
     - each new song is tagged one time by `inference`. The result is a `TaggerResult` row (`songs/src/models.py`), `Song.tagger_result_id` is null until then. Other services get the embeddings from `/internal/songs/embeddings`
+    - `songs/src/urls.py` checks each url before `yt-dlp` gets it: YouTube hosts only. `SONG_EXTRA_HOSTS` (comma list) adds hosts, only for tests
+    - `songs/src/download.py` limits a song to 30 minutes and 200 MB, and refuses streams and playlists (422). The checks run on the metadata, during the download and on the file
+    - open `yt-dlp` only with `open_ydl` (`songs/src/ytdlp.py`). It adds the optional YouTube cookies from `YTDLP_COOKIES_FILE` (see `README.md`). Never log or return cookie data
   - `queues`: rooms, queues, votes, and `sse` (live updates, not websocket). Postgres `postgres-queues`
     - requests and votes come from guests with no account, identified by the `guest-session` cookie (`queues/src/guest.py`). Host actions need the auth JWT
   - `inference`: the audio tagger (torch), called by `songs`. torch is CPU-only by default. For GPU use extra `cuda` (`uv sync --extra cuda`, docker `--build-arg TORCH_VARIANT=cuda`)
