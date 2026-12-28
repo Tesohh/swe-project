@@ -12,19 +12,22 @@ from src.access import NeedsRoomAccess
 from src.events import events
 from src.guest import GuestDep
 from src.models import RoomBan
+from src.queue.downloads import downloads
 from src.queue.order import (
     clear_vote,
     history_of,
     order_of,
+    pending_of,
     refuse_banned,
+    rejected_of,
     request_entry,
     required_id,
     room_or_404,
     set_vote,
 )
-from src.queue.payload import build_entries, pending_of, single_payload
+from src.queue.payload import build_entries, single_payload
 from src.schemas import EntryResponse, QueueView
-from src.songs import known_song_id, song_from_url
+from src.songs import known_song_id, song_metadata
 
 router = APIRouter(prefix="/room")
 
@@ -39,12 +42,15 @@ class RequestBody(BaseModel):
 
 @router.get("/{room_id}/queue", dependencies=[NeedsRoomAccess], responses=errors(403, 404, 502))
 async def get_queue(session: src.db.SessionDep, guest_id: GuestDep, room_id: int) -> QueueView:
-    """The play order, the requests that wait for the audio model, the history, and the banlist of room_id."""
+    """The play order, the requests that wait, the rejected requests of the caller, the history, and the banlist of room_id."""
+    # one snapshot for all lists, or an entry that changes its state during the read could be in none of them
+    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     room_or_404(session, room_id)
     banned_songs = session.exec(select(RoomBan).where(RoomBan.room_id == room_id)).all()
     return QueueView(
         order=await build_entries(session, order_of(session, room_id), guest_id),
         pending=await build_entries(session, pending_of(session, room_id), guest_id),
+        rejected=await build_entries(session, rejected_of(session, room_id, guest_id), guest_id),
         history=await build_entries(session, history_of(session, room_id), guest_id),
         banned=[row.song_id for row in banned_songs],
     )
@@ -62,21 +68,29 @@ async def request_song(
     room_id: int,
     body: RequestBody,
 ) -> EntryResponse:
-    """Adds a requested entry for the song that query names, voted up by guest_id."""
+    """Requests the song that query names, with an upvote of the caller. Does not wait for the download.
+
+    A new song, or a song that was rejected before, gives a `downloading` entry. After the download the entry becomes
+    `queued` (the last place in the order), `requested` (the host decides) or `rejected` (see `reject_reason`).
+    A song that is already in the queue only gets the vote. A song from the history goes back to the order.
+    """
     room_or_404(session, room_id)
-    session.commit()  # gives the connection back to the pool, because the calls to songs can be long
+    session.commit()  # gives the connection back to the pool, because the metadata call can be long
     known_id = await known_song_id(body.query)
     if known_id is not None:
-        # before the download. request_entry checks again, because the host can ban the song during the download
+        # before the metadata call. request_entry checks again, because the host can ban the song during the call
         refuse_banned(session, room_id, known_id)
         session.commit()
-    song = await song_from_url(body.query)  # the songs service downloads the song if it is new
+    song = await song_metadata(body.query)
     song_id = required_id(song["id"], "song")
 
-    # the audio model gate goes here: a song whose quality is not good never reaches the queue
-    entry_id = required_id(request_entry(session, room_id, song_id, guest_id).id, "queue entry")
-
-    events.publish(room_id, {"topic": "queue", "type": "requested", "entry_id": entry_id})
+    entry_id, new_state = request_entry(session, room_id, song_id, guest_id)
+    if new_state is None:
+        events.publish(room_id, {"topic": "queue", "type": "voted", "entry_id": entry_id, "weight": 1})
+    else:
+        events.publish(room_id, {"topic": "queue", "type": new_state, "entry_id": entry_id})
+    if new_state == "downloading":
+        downloads.start(room_id, entry_id, song_id)
     return EntryResponse(entry=await single_payload(session, room_id, entry_id, guest_id))
 
 

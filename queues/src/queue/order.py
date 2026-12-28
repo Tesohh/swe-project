@@ -12,7 +12,8 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, func, select
 
-from src.models import ORDERED_STATES, QueueItem, Room, RoomBan, Vote
+from src.models import ORDERED_STATES, PENDING_STATES, QueueItem, Room, RoomBan, Vote
+from src.queue.gate import Verdict
 
 # temp range for positions during a renumber, so the unique check never sees a duplicate mid-flight
 TEMP_OFFSET = 1_000_000
@@ -90,34 +91,54 @@ def _renumber(session: Session, room_id: int, ids: list[int]) -> None:
             session.add(entry)
 
 
-def request_entry(session: Session, room_id: int, song_id: int, guest_id: str) -> QueueItem:
-    """Returns the entry for song_id in room_id with an upvote of guest_id. A new song gets a requested entry.
+def request_entry(session: Session, room_id: int, song_id: int, guest_id: str) -> tuple[int, str | None]:
+    """Id of the entry for song_id in room_id with an upvote of guest_id, and its new state, or None if the state did not change.
+    A new or rejected song becomes downloading. A played song goes back to the end of the order, because it passed the gate before.
     409 if the song is banned.
     """
     with _transaction(session):
         _lock_room(session, room_id)
-        room_or_404(session, room_id)  # the host can delete the room during the download
+        room_or_404(session, room_id)  # the host can delete the room during the metadata call
         refuse_banned(session, room_id, song_id)
         entry = session.exec(select(QueueItem).where(QueueItem.room_id == room_id, QueueItem.song_id == song_id)).first()
         if entry is None:
-            entry = QueueItem(
-                room_id=room_id,
-                song_id=song_id,
-                state="requested",
-                position=None,
-                added_by=guest_id,
-            )
-            session.add(entry)
-        elif entry.state == "played":
-            # the song plays again, so it returns to the order at the end
-            entry.state = "queued"
+            entry = QueueItem(room_id=room_id, song_id=song_id, state="downloading")
+            new_state = "downloading"
+        else:
+            new_state = {"rejected": "downloading", "played": "queued"}.get(entry.state)
+        if new_state is not None:
+            entry.state = new_state
+            entry.added_by = guest_id
+            entry.reject_reason = None
             session.add(entry)
             _renumber(session, room_id, ordered_ids(session, room_id))
         session.flush()
-        _write_vote(session, required_id(entry.id, "queue entry"), guest_id, 1)
-        session.flush()
-        session.refresh(entry)
-        return entry
+        entry_id = required_id(entry.id, "queue entry")
+        _write_vote(session, entry_id, guest_id, 1)
+        return entry_id, new_state
+
+
+def downloading_entries(session: Session) -> list[tuple[int, int, int]]:
+    """Room id, entry id and song id of all downloading entries, oldest first."""
+    rows = session.exec(select(QueueItem).where(QueueItem.state == "downloading").order_by(col(QueueItem.id))).all()
+    return [(row.room_id, required_id(row.id, "queue entry"), row.song_id) for row in rows]
+
+
+def finish_download(session: Session, room_id: int, item_id: int, verdict: Verdict) -> bool:
+    """Moves a downloading entry to the state of verdict. A queued entry gets the last place in the order.
+
+    False if the entry is not downloading now: the host removed it, banned the song (which deletes the entry) or deleted the room.
+    """
+    with _transaction(session):
+        _lock_room(session, room_id)
+        entry = session.exec(select(QueueItem).where(QueueItem.id == item_id, QueueItem.room_id == room_id)).first()
+        if entry is None or entry.state != "downloading":
+            return False
+        entry.state = verdict.state
+        entry.reject_reason = verdict.reject_reason
+        session.add(entry)
+        _renumber(session, room_id, ordered_ids(session, room_id))
+        return True
 
 
 def banned(session: Session, room_id: int, song_id: int) -> bool:
@@ -202,7 +223,7 @@ def move(session: Session, room_id: int, item_id: int, position: int) -> QueueIt
 
 
 def accept_entry(session: Session, room_id: int, item_id: int) -> QueueItem:
-    """Temporary stand-in for the audio gate: moves a requested entry to queued at the end of the order."""
+    """Moves a requested entry to queued at the end of the order. 409 for each other state."""
     with _transaction(session):
         _lock_room(session, room_id)
         entry = entry_or_404(session, room_id, item_id)
@@ -379,6 +400,27 @@ def order_of(session: Session, room_id: int) -> list[QueueItem]:
     return list(
         session.exec(
             select(QueueItem).where(QueueItem.room_id == room_id, col(QueueItem.state).in_(ORDERED_STATES)).order_by(col(QueueItem.position), col(QueueItem.id))
+        ).all()
+    )
+
+
+def pending_of(session: Session, room_id: int) -> list[QueueItem]:
+    """Entries of room_id that wait for their download or for the host, oldest first."""
+    return list(
+        session.exec(
+            select(QueueItem).where(QueueItem.room_id == room_id, col(QueueItem.state).in_(PENDING_STATES)).order_by(col(QueueItem.id))
+        ).all()
+    )
+
+
+def rejected_of(session: Session, room_id: int, guest_id: str, limit: int = 10) -> list[QueueItem]:
+    """Rejected entries of room_id that guest_id requested, newest first."""
+    return list(
+        session.exec(
+            select(QueueItem)
+            .where(QueueItem.room_id == room_id, QueueItem.state == "rejected", QueueItem.added_by == guest_id)
+            .order_by(col(QueueItem.id).desc())
+            .limit(limit)
         ).all()
     )
 

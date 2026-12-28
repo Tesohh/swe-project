@@ -164,8 +164,12 @@ async def stream_room_events(room_id: int, access: RoomAccessDep) -> AsyncIterab
 
     Each event has `event` set to its topic and a JSON `data` with `topic`, `type`, and for queue events an `entry_id`.
     - room: `edited`, `deleted`, `missing` (room_id does not exist, and the stream ends), or `locked` (see below).
-    - queue: `requested`, `accepted`, `ordered`, `playing`, `paused`, `stopped` (the last track ended, with its
-      `entry_id`), `deleted`, `voted` (with `weight`), `unvoted`, `banned` and `unbanned` (with `song_id`).
+    - queue, for a request: `downloading` (a guest requested a song), then `queued` (the song is in the order),
+      `requested` (the host must accept it) or `rejected` (GET queue gives the reason to the guest who requested it).
+      `queued` also comes when a guest requests a song from the history. A request for a song that is already in the
+      queue sends `voted`.
+    - queue, other: `accepted`, `ordered`, `playing`, `paused`, `stopped` (the last track ended, with its `entry_id`),
+      `deleted`, `voted` (with `weight`), `unvoted`, `banned` and `unbanned` (with `song_id`).
     A comment `ping` is sent every 30 seconds to keep the connection open.
 
     A caller with no access to the room gets 403. When the host sets another password, the stream of each guest sends

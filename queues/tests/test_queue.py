@@ -55,18 +55,19 @@ def states(room_id: int) -> dict:
 # --- request ---
 
 
-def test_request_creates_requested_entry_with_upvote(client, room, published):
+def test_request_creates_downloading_entry_with_upvote(client, room, published):
     response = request_song(client, room, 1)
     assert response.status_code == 201
     entry = response.json()["entry"]
-    assert entry["state"] == "requested"
+    assert entry["state"] == "downloading"
+    assert entry["reject_reason"] is None
     assert entry["position"] is None
     assert entry["score"] == 1
     assert entry["my_vote"] == 1
     assert entry["playable"] is True
     assert entry["added_by"] == guest_id_of(GUEST)
     assert entry["song"]["id"] == 1
-    assert (room, {"topic": "queue", "type": "requested", "entry_id": entry["id"]}) in published
+    assert (room, {"topic": "queue", "type": "downloading", "entry_id": entry["id"]}) in published
     check_invariants(room)
 
 
@@ -109,33 +110,33 @@ def test_request_banned_song_is_409(client, room):
     assert by_id(room) == {}
 
 
-def test_request_banned_song_is_refused_before_the_download(client, room, services):
+def test_request_banned_song_is_refused_before_the_metadata_call(client, room, services):
     services["lookup"].mock(return_value=httpx.Response(200, json={"song_id": 1}))
     host_put(client, f"/room/{room}/queue/ban/1")
     # another url form of song 1
     response = client.post(f"/room/{room}/queue/request", json={"query": "https://youtu.be/one?si=x"})
     assert (response.status_code, response.json()["detail"]) == (409, "Song is banned in this room")
     assert services["lookup"].calls.last.request.url.params["query"] == "https://youtu.be/one?si=x"
-    assert services["from_url"].call_count == 0
+    assert services["metadata"].call_count == 0
 
 
-def test_song_banned_during_the_download_is_409(client, room, services, session):
+def test_song_banned_during_the_metadata_call_is_409(client, room, services, session):
     def ban_then_answer(request):
         order_module.ban(session, room, 1)
         return httpx.Response(200, json={"song": fake_song(1)})
 
-    services["from_url"].mock(side_effect=ban_then_answer)
+    services["metadata"].mock(side_effect=ban_then_answer)
     assert request_song(client, room, 1).status_code == 409
     assert by_id(room) == {}
 
 
-def test_room_deleted_during_the_download_is_404(client, room, services, session):
+def test_room_deleted_during_the_metadata_call_is_404(client, room, services, session):
     def delete_then_answer(request):
         session.delete(session.get(Room, room))
         session.commit()
         return httpx.Response(200, json={"song": fake_song(1)})
 
-    services["from_url"].mock(side_effect=delete_then_answer)
+    services["metadata"].mock(side_effect=delete_then_answer)
     assert request_song(client, room, 1).status_code == 404
 
 
@@ -146,15 +147,19 @@ def test_request_again_changes_a_downvote_to_an_upvote(client, room):
     assert queue_of(client, room)["pending"][0]["score"] == 1
 
 
-def test_request_played_song_goes_back_to_end_of_order(client, room):
+def test_request_played_song_goes_back_to_end_of_order(client, room, services, published):
     a = add_queued(client, room, 1)
     b = add_queued(client, room, 2)
     host_put(client, f"/room/{room}/queue/next")  # a plays
     host_put(client, f"/room/{room}/queue/next")  # a played, b plays
     assert by_id(room)[a].state == "played"
 
-    assert add_requested(client, room, 1) == a
+    assert add_requested(client, room, 1, OTHER) == a
+    # no gate again, because the song played before
+    assert services["download"].call_count == 2
     assert by_id(room)[a].state == "queued"
+    assert by_id(room)[a].added_by == guest_id_of(OTHER)
+    assert published[-1] == (room, {"topic": "queue", "type": "queued", "entry_id": a})
     assert order(room) == [b, a]
     check_invariants(room)
 
@@ -164,7 +169,7 @@ def test_get_queue_shape(client, room):
     add_requested(client, room, 2)
     host_put(client, f"/room/{room}/queue/ban/3")
     body = queue_of(client, room)
-    assert set(body) == {"order", "pending", "history", "banned"}
+    assert set(body) == {"order", "pending", "rejected", "history", "banned"}
     assert [e["song_id"] for e in body["order"]] == [1]
     assert [e["song_id"] for e in body["pending"]] == [2]
     assert body["history"] == []

@@ -1,7 +1,16 @@
 """Client of the songs service. The queues service keeps only song ids."""
 
+import httpx
 from common.http import base_url, call
 from fastapi import HTTPException, status
+
+# a download and the tagger can be slow, and a parallel download of the same song comes first
+DOWNLOAD_TIMEOUT_SECONDS = 600.0
+METADATA_TIMEOUT_SECONDS = 60.0
+
+
+class SongsUnreachable(Exception):
+    """The songs service is down or stopped during the call, so the same call can work later."""
 
 
 def _base() -> str:
@@ -14,10 +23,20 @@ async def known_song_id(query: str) -> int | None:
     return response.json()["song_id"]
 
 
-async def song_from_url(query: str) -> dict:
-    """Payload of the song that query names. The songs service downloads it if it is new."""
-    # a download can take long, so the timeout is long too
-    response = await call("songs", "POST", f"{_base()}/internal/songs/from-url", json={"query": query}, timeout=300.0)
+async def song_metadata(query: str) -> dict:
+    """Payload of the song that query names. The songs service saves a new song, but does not download it."""
+    response = await call("songs", "POST", f"{_base()}/internal/songs/metadata", json={"query": query}, timeout=METADATA_TIMEOUT_SECONDS)
+    return response.json()["song"]
+
+
+async def download_song(song_id: int) -> dict:
+    """Payload of song_id after its download and its tagging. SongsUnreachable if the service is down."""
+    try:
+        response = await call("songs", "POST", f"{_base()}/internal/songs/{song_id}/download", timeout=DOWNLOAD_TIMEOUT_SECONDS)
+    except HTTPException as err:
+        if isinstance(err.__cause__, (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError)):
+            raise SongsUnreachable from err
+        raise
     return response.json()["song"]
 
 

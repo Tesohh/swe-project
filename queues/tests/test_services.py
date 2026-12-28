@@ -16,19 +16,19 @@ def room(client, services) -> int:
 
 def test_request_sends_query_to_songs(client, room, services):
     request_song(client, room, 4)
-    sent = services["from_url"].calls.last.request
+    sent = services["metadata"].calls.last.request
     assert sent.read() == f'{{"query":"{song_url(4)}"}}'.encode()
 
 
 def test_songs_4xx_keeps_status(client, room, services):
-    services["from_url"].respond(422, json={"detail": "Only a song url is accepted for now"})
+    services["metadata"].respond(422, json={"detail": "Only a song url is accepted for now"})
     response = request_song(client, room, 1)
     assert response.status_code == 422
     assert response.json()["detail"] == "Only a song url is accepted for now"
 
 
 def test_songs_5xx_is_502(client, room, services):
-    services["from_url"].respond(500)
+    services["metadata"].respond(500)
     assert request_song(client, room, 1).status_code == 502
 
 
@@ -36,11 +36,11 @@ def test_lookup_error_is_passed_on_with_no_download(client, room, services):
     services["lookup"].respond(422, json={"detail": "Only YouTube urls are accepted"})
     response = request_song(client, room, 1)
     assert (response.status_code, response.json()["detail"]) == (422, "Only YouTube urls are accepted")
-    assert services["from_url"].call_count == 0
+    assert services["metadata"].call_count == services["download"].call_count == 0
 
 
 def test_songs_down_is_502(client, room, services):
-    services["from_url"].mock(side_effect=httpx.ConnectError("down"))
+    services["metadata"].mock(side_effect=httpx.ConnectError("down"))
     assert request_song(client, room, 1).status_code == 502
 
 

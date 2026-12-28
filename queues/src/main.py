@@ -13,6 +13,7 @@ import src.models
 import src.queue.host_router
 import src.queue.user_router
 import src.room.router
+from src.queue.downloads import downloads
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,10 +25,12 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Runs the migrations before the service takes requests."""
+    """Runs the migrations and continues the downloads before the service takes requests. Stops the downloads at the end."""
     src.db.migrate()
     log.info("migrations done")
+    downloads.open()
     yield
+    await downloads.close()
 
 
 app = FastAPI(

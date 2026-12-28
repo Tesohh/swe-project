@@ -4,9 +4,11 @@ from sqlalchemy import CheckConstraint, Index, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
 # queue states that queue_items.state may hold
-QUEUE_STATES = ("requested", "queued", "playing", "paused", "played")
+QUEUE_STATES = ("downloading", "requested", "queued", "playing", "paused", "played", "rejected")
 # states that hold a position in the room order
 ORDERED_STATES = ("queued", "playing", "paused")
+# states that wait for the download or for the host
+PENDING_STATES = ("downloading", "requested")
 STATE_IN = "(" + ", ".join(f"'{state}'" for state in QUEUE_STATES) + ")"
 
 
@@ -43,9 +45,10 @@ class QueueItem(SQLModel, table=True):
     song_id: int = Field(index=True)  # the song lives in the songs service
 
     state: str = Field(default="queued", index=True)
-    position: int | None = None  # None for requested and played entries
+    position: int | None = None  # only for ORDERED_STATES
+    reject_reason: str | None = None  # text for the guest, only for rejected entries
 
-    added_by: str | None = Field(default=None, index=True)  # guest session id of the requester
+    added_by: str | None = Field(default=None, index=True)  # guest session id of the last requester. It is a secret of that guest
     played_at: datetime.datetime | None = None
 
 

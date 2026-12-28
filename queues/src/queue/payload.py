@@ -1,7 +1,7 @@
 """Entry payloads shared by the user router and the host router."""
 
 from common.schemas import SongPayload
-from sqlmodel import Session, col, select
+from sqlmodel import Session
 
 from src.models import QueueItem
 from src.queue.order import entry_or_404, required_id, vote_counts, votes_by_guest
@@ -9,14 +9,15 @@ from src.schemas import EntryPayload
 from src.songs import songs_by_id
 
 
-def entry_payload(entry: QueueItem, song: dict, score: int, my_vote: int | None) -> EntryPayload:
-    """The entry fields a client sees, plus the song and the vote score."""
+def entry_payload(entry: QueueItem, song: dict, score: int, my_vote: int | None, guest_id: str | None) -> EntryPayload:
+    """The entry fields a client sees, plus the song and the vote score. guest_id is the caller."""
     return EntryPayload(
         id=entry.id,
         song_id=entry.song_id,
         state=entry.state,
         position=entry.position,
-        added_by=entry.added_by,
+        added_by=entry.added_by if entry.added_by == guest_id else None,  # the id is the session cookie, so no other caller gets it
+        reject_reason=entry.reject_reason,
         played_at=entry.played_at.isoformat() if entry.played_at else None,
         score=score,
         my_vote=my_vote,
@@ -38,14 +39,10 @@ async def build_entries(session: Session, entries: list[QueueItem], guest_id: st
             songs[entry.song_id],
             counts.get(required_id(entry.id, "queue entry"), 0),
             mine.get(required_id(entry.id, "queue entry")),
+            guest_id,
         )
         for entry in entries
     ]
-
-
-def pending_of(session: Session, room_id: int) -> list[QueueItem]:
-    """Requested entries of room_id that wait for the audio model, oldest first."""
-    return list(session.exec(select(QueueItem).where(QueueItem.room_id == room_id, QueueItem.state == "requested").order_by(col(QueueItem.id))).all())
 
 
 async def single_payload(session: Session, room_id: int, item_id: int, guest_id: str | None) -> EntryPayload:
