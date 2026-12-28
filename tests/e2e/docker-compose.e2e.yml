@@ -29,6 +29,8 @@ services:
     songs:
         environment:
             - JWT_SECRET_KEY=e2e-secret
+            # songs accepts only YouTube hosts by default
+            - SONG_EXTRA_HOSTS=media
         volumes:
             # a named volume in place of ./.data/songs, so the dev files stay untouched
             - songs_files:/srv/songs/songs

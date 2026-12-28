@@ -13,6 +13,7 @@ from fastapi.security import OAuth2PasswordBearer
 from jose import jwt
 from jose.exceptions import JWTError
 from passlib.context import CryptContext
+from passlib.exc import PasswordValueError
 from pydantic import BaseModel
 
 ALGORITHM = "HS256"
@@ -50,7 +51,11 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return pwd_context.verify(plain_password, hashed_password)
+    """True if the password matches. A password that bcrypt cannot take (too long, NUL byte) does not match."""
+    try:
+        return pwd_context.verify(plain_password, hashed_password)
+    except PasswordValueError:
+        return False
 
 
 def get_password_hash(password: str) -> str:
@@ -75,7 +80,10 @@ def create_access_token(
 
 
 def user_id_from_token(token: str) -> int:
-    """User id in token, or 401 if the token is not valid."""
+    """User id in token, or 401 if the token is not valid.
+
+    A token with an audience is not an auth token: decode gets no audience, so it refuses such a token.
+    """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -91,6 +99,20 @@ def user_id_from_token(token: str) -> int:
         return int(sub)
     except (JWTError, ValueError) as err:
         raise credentials_exception from err
+
+
+def claims_for_audience(token: str, audience: str) -> dict | None:
+    """Claims of a token made for audience, or None if it is not valid. An auth token has no audience, so it gives None."""
+    try:
+        return jwt.decode(
+            token,
+            os.environ["JWT_SECRET_KEY"],
+            algorithms=[ALGORITHM],
+            audience=audience,
+            options={"require_aud": True, "require_exp": True},
+        )
+    except JWTError:
+        return None
 
 
 def get_current_user(token: str = Depends(oauth2_scheme)) -> CurrentUser:

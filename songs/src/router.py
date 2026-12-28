@@ -3,7 +3,7 @@ from typing import Annotated
 
 import yt_dlp
 from common.schemas import SongPayload, Status, TaggerResultPayload, errors
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import selectinload
@@ -11,7 +11,8 @@ from sqlmodel import col, select
 
 import src.db
 from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, song_file, song_or_404
-from src.models import Song
+from src.models import Song, TaggerResult
+from src.ytdlp import error_text, open_ydl
 
 router = APIRouter(prefix="/song")
 
@@ -62,6 +63,17 @@ class SearchResponse(Status):
 SEARCH_LIMIT = 5  # results of one search
 
 
+def _by_certainty(scores: dict[str, float]) -> dict[str, float]:
+    # JSONB does not keep key order, so sort again
+    return dict(sorted(scores.items(), key=lambda item: -item[1]))
+
+
+def tagger_payload(result: TaggerResult) -> TaggerResultPayload:
+    """The tagger result a client sees, genres and moods sorted by certainty desc."""
+    payload = TaggerResultPayload.model_validate(result, from_attributes=True)
+    return payload.model_copy(update={"genres": _by_certainty(payload.genres), "moods": _by_certainty(payload.moods)})
+
+
 def song_payload(song: Song, path: Path | None) -> SongPayload:
     """The row fields a client sees, plus the file name it is saved under."""
     return SongPayload(
@@ -73,24 +85,15 @@ def song_payload(song: Song, path: Path | None) -> SongPayload:
         source_id=song.source_id,
         source_url=song.source_url,
         found_by=song.found_by,
-        tagger_result=TaggerResultPayload.model_validate(song.tagger_result, from_attributes=True)
-        if song.tagger_result
-        else None,
+        tagger_result=tagger_payload(song.tagger_result) if song.tagger_result else None,
         filename=path.name if path else None,
     )
-
-
-@router.post("/download", responses=errors(400, 422, 502))
-async def download(url: str, session: src.db.SessionDep) -> SongResponse:
-    """Stores the song in the songs table and saves the file as songs/<song id>. url is the input the song was found by."""
-    song = await download_song(session, url)
-    return SongResponse(song=song_payload(song, song_file(song.id)))
 
 
 @router.get(
     "/stream/{song_id}",
     response_class=FileResponse,
-    responses={200: {"content": {"audio/*": {}}, "description": "The audio file"}, **errors(404, 502)},
+    responses={200: {"content": {"audio/*": {}}, "description": "The audio file"}, **errors(404, 422, 502)},
 )
 def stream_song(song_id: int, session: src.db.SessionDep) -> FileResponse:
     """Streams the audio file of a song by its DB id. Supports Range requests for seeking."""
@@ -111,12 +114,17 @@ def song_info(song_id: int, session: src.db.SessionDep) -> SongResponse:
 @router.get("/search")
 def search(query: str) -> SearchResponse:
     """Searches the web for songs that match query. Returns up to 5 results, and nothing is downloaded."""
-    with yt_dlp.YoutubeDL(SEARCH_OPTS) as ydl:
-        info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+    try:
+        with open_ydl(SEARCH_OPTS) as ydl:
+            info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+    except yt_dlp.utils.DownloadError as err:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Search failed: {error_text(err)}") from err
 
     results = []
     if info and "entries" in info:
         for entry in info["entries"]:
+            if entry is None:
+                continue
             results.append(
                 SearchResult(
                     title=entry.get("title"),

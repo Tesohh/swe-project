@@ -1,0 +1,8 @@
+# Override for rootless Podman. Use it with docker-compose.yml:
+#   podman compose -f tests/load/docker-compose.yml -f tests/load/docker-compose.podman.yml up
+# In rootless Podman, container root maps to your host user, so root can write to ./reports
+# Do not use it with rootful Podman or Docker: there, root is real root
+
+services:
+    locust:
+        user: "0:0"

@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import download, media_url, order_ids, queued_room
+from conftest import media_url, order_ids, queued_room
 
 
 def test_request_shows_song_and_user(host, guest):
@@ -73,13 +73,34 @@ def test_player_next_toggle_prev(host, guest):
     assert [e["id"] for e in queue["history"]] == [ids[0]]
 
     assert host.client.put(f"/api/room/{room_id}/queue/prev").json()["entry"]["id"] == ids[0]
-    assert order_ids(host.queue(room_id))[0] == ids[0]
+    # the song that was left waits directly after the current one
+    queue = host.queue(room_id)
+    assert order_ids(queue) == ids
+    assert queue["history"] == []
+    assert host.client.put(f"/api/room/{room_id}/queue/next").json()["entry"]["id"] == ids[1]
 
 
-def test_next_at_end_is_409(host, guest):
-    room_id, _ = queued_room(host, guest, [1])
+def test_next_at_end_stops_the_player(host, guest):
+    room_id, ids = queued_room(host, guest, [1])
     assert host.client.put(f"/api/room/{room_id}/queue/next").status_code == 200
+
+    response = host.client.put(f"/api/room/{room_id}/queue/next")
+    assert response.status_code == 200, response.text
+    assert response.json()["entry"] is None
+    queue = host.queue(room_id)
+    assert queue["order"] == []
+    assert [e["id"] for e in queue["history"]] == ids
+
+    # nothing plays and nothing is playable
     assert host.client.put(f"/api/room/{room_id}/queue/next").status_code == 409
+
+
+def test_next_skips_entry_with_no_upvote(host, guest):
+    room_id, ids = queued_room(host, guest, [1, 2])
+    guest.client.delete(f"/api/room/{room_id}/queue/vote/{ids[0]}")
+
+    assert host.client.put(f"/api/room/{room_id}/queue/next").json()["entry"]["id"] == ids[1]
+    assert order_ids(host.queue(room_id)) == [ids[1], ids[0]]
 
 
 def test_toggle_with_nothing_playing_is_409(host):
@@ -139,6 +160,13 @@ def test_not_a_url_keeps_the_songs_error(host, guest):
     assert response.status_code == 422
     # the queues service passes on the 422 and the detail of the songs service
     assert response.json()["detail"] == "Only a song url is accepted for now"
+
+
+def test_other_host_is_422(host, guest):
+    room_id = host.create_room()
+    response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "http://caddy/tone-1.mp3"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Only YouTube urls are accepted"
 
 
 def test_missing_source_is_400(host, guest):
@@ -214,7 +242,14 @@ def test_move_past_end_goes_to_last_place(host, guest):
     assert [e["position"] for e in queue["order"]] == [0, 1, 2]
 
 
-@pytest.mark.xfail(strict=True, reason="bug: move puts an entry in front of the playing entry, then next plays the same track again")
+def test_move_playing_entry_is_409(host, guest):
+    room_id, ids = queued_room(host, guest, [1, 2, 3])
+    host.client.put(f"/api/room/{room_id}/queue/next")
+    response = host.client.put(f"/api/room/{room_id}/queue/move/{ids[0]}", json={"position": 2})
+    assert response.status_code == 409
+    assert order_ids(host.queue(room_id))[0] == ids[0]
+
+
 def test_next_after_move_in_front_of_playing(host, guest):
     room_id, ids = queued_room(host, guest, [1, 2, 3])
     host.client.put(f"/api/room/{room_id}/queue/next")
@@ -258,8 +293,8 @@ def test_prev_amount_two(host, guest):
     playing = host.client.put(f"/api/room/{room_id}/queue/prev", params={"amount": 2}).json()["entry"]
     assert (playing["id"], playing["state"]) == (ids[0], "playing")
     queue = host.queue(room_id)
-    assert order_ids(queue) == [ids[0]]
-    assert {e["id"] for e in queue["history"]} == {ids[1], ids[2]}
+    assert order_ids(queue) == ids
+    assert queue["history"] == []
 
 
 def test_prev_to_entry_with_no_upvote_is_409(host, guest):
@@ -279,7 +314,7 @@ def test_paused_state_shows_in_queue(host, guest):
     assert [(e["id"], e["state"]) for e in queue["order"]] == [(ids[0], "paused"), (ids[1], "queued")]
 
 
-def test_ban_song_that_was_never_requested(host, guest):
+def test_ban_song_that_was_never_requested(host, guest, download):
     room_id = host.create_room()
     song_id = download(3)["id"]
     assert host.client.put(f"/api/room/{room_id}/queue/ban/{song_id}").status_code == 200

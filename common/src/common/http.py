@@ -54,8 +54,9 @@ async def call(
         )
     if response.status_code >= 400:
         try:
-            detail = response.json().get("detail", response.text)
+            body = response.json()
         except ValueError:
-            detail = response.text
+            body = None
+        detail = body.get("detail", response.text) if isinstance(body, dict) else response.text
         raise HTTPException(response.status_code, detail)
     return response

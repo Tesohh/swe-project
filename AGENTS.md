@@ -10,8 +10,12 @@
   - `auth`: users and login (jwt cookie). Postgres `postgres-auth`
   - `songs`: song catalog, downloads/strips songs with `yt-dlp`, streams audio. Postgres `postgres-songs` (`pgvector` image, for the tagger embeddings)
     - each new song is tagged one time by `inference`. The result is a `TaggerResult` row (`songs/src/models.py`), `Song.tagger_result_id` is null until then. Other services get the embeddings from `/internal/songs/embeddings`
+    - `songs/src/urls.py` checks each url before `yt-dlp` gets it: YouTube hosts only. `SONG_EXTRA_HOSTS` (comma list) adds hosts, only for tests
+    - `songs/src/download.py` limits a song to 30 minutes and 200 MB, and refuses streams and playlists (422). The checks run on the metadata, during the download and on the file
+    - open `yt-dlp` only with `open_ydl` (`songs/src/ytdlp.py`). It adds the optional YouTube cookies from `YTDLP_COOKIES_FILE` (see `README.md`). Never log or return cookie data
   - `queues`: rooms, queues, votes, and `sse` (live updates, not websocket). Postgres `postgres-queues`
     - requests and votes come from guests with no account, identified by the `guest-session` cookie (`queues/src/guest.py`). Host actions need the auth JWT
+    - a room with a password needs access (`queues/src/access.py`). `POST /api/room/{room_id}/join` checks the password and sets the signed `room-access-<room_id>` cookie. Add `dependencies=[NeedsRoomAccess]` to each new guest route of a room. A password change makes old cookies invalid and ends open guest streams
   - `inference`: the audio tagger (torch), called by `songs`. torch is CPU-only by default. For GPU use extra `cuda` (`uv sync --extra cuda`, docker `--build-arg TORCH_VARIANT=cuda`)
   - `decision` (`llama.cpp`) comes later
 - `caddy` is the only gateway: the frontend talks to `/api/auth`, `/api/song`, `/api/room`. Services call each other directly (e.g. `http://songs:8000`), never through `caddy`
@@ -41,5 +45,7 @@
   - `tests/e2e/api` is a `uv` project (pytest + httpx), `tests/e2e/ui` is Playwright
   - when an API route or a page flow changes, update the e2e tests in the same change
   - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` does not run
-  - the auth and guest cookies are `Secure`, so the API test client sends them by hand (`Client` in `tests/e2e/api/conftest.py`). A request with no auth cookie gets 403, not 401
+  - the auth, guest and room access cookies are `Secure`, so the API test client sends them by hand (`Client` in `tests/e2e/api/conftest.py`). A request with no auth cookie gets 403, not 401
   - each test makes its own users and rooms with unique names. There is no database reset between tests
+- Load tests are in `tests/load` (Locust). Run: `docker compose -f tests/load/docker-compose.yml up`. They target the local stack by default. `TARGET_HOST` and `CONFIRM_PROD=yes` select another server. See `tests/load/README.md`
+  - when an API route used in a load flow changes, update `tests/load/users.py` in the same change

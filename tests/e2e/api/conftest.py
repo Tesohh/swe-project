@@ -9,7 +9,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from queue import Empty, Queue
 
 import httpx
@@ -19,6 +19,7 @@ from httpx_sse import connect_sse
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8080")
 TOKEN_COOKIE = "jwt-token"
 GUEST_COOKIE = "guest-session"
+ROOM_ACCESS_PREFIX = "room-access-"
 PASSWORD = "e2e-password"
 STARTUP_SECONDS = 180
 # a song request downloads the file, so it can take long
@@ -54,9 +55,9 @@ def stack_ready() -> None:
 
 
 class Client:
-    """A browser-like caller: an httpx client that keeps the auth and guest cookies.
+    """A browser-like caller: an httpx client that keeps the auth, guest and room access cookies.
 
-    Both cookies are Secure, so httpx does not send them back over http. The client sends them by hand.
+    The cookies are Secure, so httpx does not send them back over http. The client sends them by hand.
     """
 
     def __init__(self):
@@ -65,9 +66,8 @@ class Client:
         self.client.event_hooks["response"].append(self._keep_cookies)
 
     def _keep_cookies(self, response: httpx.Response) -> None:
-        for name in (TOKEN_COOKIE, GUEST_COOKIE):
-            value = response.cookies.get(name)
-            if value:
+        for name, value in response.cookies.items():
+            if value and (name in (TOKEN_COOKIE, GUEST_COOKIE) or name.startswith(ROOM_ACCESS_PREFIX)):
                 self.cookies[name] = value
         self.client.headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
 
@@ -88,6 +88,9 @@ class Client:
 
     def vote(self, room_id: int, entry_id: int, direction: str = "up") -> httpx.Response:
         return self.client.put(f"/api/room/{room_id}/queue/vote/{entry_id}", params={"direction": direction})
+
+    def join(self, room_id: int, password: str) -> httpx.Response:
+        return self.client.post(f"/api/room/{room_id}/join", json={"password": password})
 
     def queue(self, room_id: int) -> dict:
         response = self.client.get(f"/api/room/{room_id}/queue")
@@ -143,23 +146,17 @@ def queued_room(host: User, guest: Client, songs: list[int]) -> tuple[int, list[
     return room_id, ids
 
 
-def download(n: int) -> dict:
-    """Song row of media_url(n), downloaded through the gateway."""
-    with anonymous() as client:
-        response = client.post("/api/song/download", params={"url": media_url(n)})
-    assert response.status_code == 200, response.text
-    return response.json()["song"]
-
-
 WAIT_SECONDS = 10
 
 
 class Listener:
     """Reads the SSE stream of a room in a thread and keeps the events it gets."""
 
-    def __init__(self, room_id: int):
+    def __init__(self, room_id: int, caller: Client | None = None):
         self.events: Queue[dict] = Queue()
         self._client = httpx.Client(base_url=BASE_URL, timeout=httpx.Timeout(5.0, read=None), trust_env=False)
+        if caller is not None:
+            self._client.headers["Cookie"] = caller.client.headers["Cookie"]
         self._thread = threading.Thread(target=self._read, args=(room_id,), daemon=True)
         self._thread.start()
 
@@ -200,11 +197,11 @@ class Listener:
 
 @pytest.fixture
 def listen() -> Iterator:
-    """listen(room_id) opens the SSE stream of a room. The fixture closes it."""
+    """listen(room_id, caller) opens the SSE stream of a room, with the cookies of caller if given. The fixture closes it."""
     listeners: list[Listener] = []
 
-    def _listen(room_id: int) -> Listener:
-        listener = Listener(room_id)
+    def _listen(room_id: int, caller: Client | None = None) -> Listener:
+        listener = Listener(room_id, caller)
         listeners.append(listener)
         return listener
 
@@ -254,3 +251,14 @@ def host(make_user) -> User:
 @pytest.fixture
 def guest(make_guest) -> Client:
     return make_guest()
+
+
+@pytest.fixture
+def download(make_user, make_guest) -> Callable[[int], dict]:
+    """download(n) is the song row of media_url(n), from a request in a room of another host."""
+
+    def _download(n: int) -> dict:
+        room_id = make_user("downloader").create_room()
+        return make_guest().request_ok(room_id, n)["song"]
+
+    return _download

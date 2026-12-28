@@ -13,6 +13,8 @@ DB_NAME = "songs_test"
 
 os.environ["DATABASE_URL"] = make_url(TEST_DATABASE_URL).set(database=DB_NAME).render_as_string(hide_password=False)
 os.environ["JWT_SECRET_KEY"] = "test-secret"
+os.environ.pop("SONG_EXTRA_HOSTS", None)
+os.environ.pop("YTDLP_COOKIES_FILE", None)
 
 
 def _create_database() -> None:
@@ -90,21 +92,27 @@ TAGGER = "http://inference:8000/analyze"
 
 
 def video_url(video_id: str) -> str:
-    return f"https://youtube.example/watch?v={video_id}"
+    return f"https://www.youtube.com/watch?v={video_id}"
 
 
 class FakeYDL:
-    """Stand-in for yt_dlp.YoutubeDL. infos maps url -> info dict; fail_download holds urls whose download fails."""
+    """Stand-in for yt_dlp.YoutubeDL. infos maps url -> info dict; fail_download holds urls whose download fails.
+    ext is the extension of the file a download writes. search_error, when set, is raised by a search.
+    """
 
     infos: ClassVar[dict[str, dict]] = {}
     fail_download: ClassVar[set[str]] = set()
     write_nothing: ClassVar[set[str]] = set()
     extract_calls: ClassVar[list[str]] = []
     download_calls: ClassVar[list[str]] = []
+    opts_used: ClassVar[list[dict]] = []
     search_result: ClassVar[dict | None] = None
+    search_error: ClassVar[Exception | None] = None
+    ext: ClassVar[str] = "mp3"
 
     def __init__(self, opts: dict):
         self.opts = opts
+        FakeYDL.opts_used.append(opts)
 
     def __enter__(self):
         return self
@@ -117,6 +125,8 @@ class FakeYDL:
 
         FakeYDL.extract_calls.append(url)
         if url.startswith("ytsearch"):
+            if FakeYDL.search_error is not None:
+                raise FakeYDL.search_error
             return FakeYDL.search_result
         if url not in FakeYDL.infos:
             raise yt_dlp.utils.DownloadError(f"unsupported url {url}")
@@ -135,7 +145,7 @@ class FakeYDL:
             raise yt_dlp.utils.DownloadError("network error")
         if url in FakeYDL.write_nothing:
             return
-        Path(template.replace("%(ext)s", "mp3")).write_bytes(b"ID3 fake mp3 " * 100)
+        Path(template.replace("%(ext)s", FakeYDL.ext)).write_bytes(b"ID3 fake mp3 " * 100)
 
 
 @pytest.fixture(autouse=True)
@@ -151,8 +161,13 @@ def ydl(monkeypatch, tmp_path):
     FakeYDL.write_nothing = set()
     FakeYDL.extract_calls = []
     FakeYDL.download_calls = []
+    FakeYDL.opts_used = []
     FakeYDL.search_result = None
+    FakeYDL.search_error = None
+    FakeYDL.ext = "mp3"
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    # the fake file is not real audio
+    monkeypatch.setattr(src.download, "_probe_duration", lambda path: 200.0)
     return FakeYDL
 
 
@@ -171,6 +186,9 @@ def tagger():
     """Fake tagger. It answers TAG_RESULT unless a test changes the route."""
     import respx
 
+    import src.tagger
+
+    src.tagger._failed_at.clear()
     with respx.mock(assert_all_called=False) as router:
         router.post(TAGGER, name="analyze").respond(200, json=TAG_RESULT)
         yield router

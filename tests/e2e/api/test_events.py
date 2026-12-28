@@ -1,6 +1,6 @@
 """Live updates (SSE) through the gateway. Caddy must not buffer them."""
 
-from conftest import anonymous, download, queued_room
+from conftest import anonymous, queued_room
 
 
 def test_queue_events_arrive(host, guest, listen):
@@ -16,6 +16,9 @@ def test_queue_events_arrive(host, guest, listen):
 
     host.client.put(f"/api/room/{room_id}/queue/next")
     assert listener.wait_for("playing")["entry_id"] == entry_id
+
+    host.client.put(f"/api/room/{room_id}/queue/next")
+    assert listener.wait_for("stopped") == {"topic": "queue", "type": "stopped", "entry_id": entry_id}
 
     host.client.delete(f"/api/room/delete/{room_id}")
     assert listener.wait_for("deleted")["topic"] == "room"
@@ -65,7 +68,7 @@ def test_unvote_sends_unvoted(host, guest, listen):
     assert event == {"topic": "queue", "type": "unvoted", "entry_id": entry_id}
 
 
-def test_ban_and_unban_send_song_id(host, listen):
+def test_ban_and_unban_send_song_id(host, listen, download):
     room_id = host.create_room()
     song_id = download(1)["id"]
     listener = listen(room_id)

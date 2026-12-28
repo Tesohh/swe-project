@@ -1,5 +1,8 @@
+"""App of the queues service."""
+
 import logging
 import os
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -20,7 +23,8 @@ log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    """Runs the migrations before the service takes requests."""
     src.db.migrate()
     log.info("migrations done")
     yield

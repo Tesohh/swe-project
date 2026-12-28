@@ -15,8 +15,8 @@ class TaggerResult(SQLModel, table=True):
 
     p_music: float  # 0..1, probability that the audio is music
     quality: str  # "good" or "not_music" (anything that isn't "good" is rejected)
-    genres: dict[str, float] = Field(sa_column=Column(JSONB, nullable=False))  # top genres -> certainty, sorted desc
-    moods: dict[str, float] = Field(sa_column=Column(JSONB, nullable=False))  # top moods -> certainty, sorted desc
+    genres: dict[str, float] = Field(sa_column=Column(JSONB, nullable=False))  # top genres -> certainty. JSONB does not keep key order
+    moods: dict[str, float] = Field(sa_column=Column(JSONB, nullable=False))  # top moods -> certainty. JSONB does not keep key order
     energy: float
     windows: int  # audio windows the tagger scored
     embedding: list[float] = Field(sa_column=Column(Vector(EMBEDDING_DIM), nullable=False))  # unit length

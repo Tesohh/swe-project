@@ -1,0 +1,45 @@
+# Locust load test. Run from anywhere:
+#   docker compose -f tests/load/docker-compose.yml up
+# Default target: the local stack on port 8080. See README.md for a remote target
+
+services:
+    locust:
+        image: locustio/locust:2.48.0
+        command: ["-f", "/mnt/locust/locustfile.py"]
+        ports:
+            - "8089:8089"
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
+        volumes:
+            - ./locustfile.py:/mnt/locust/locustfile.py:z,ro
+            - ./users.py:/mnt/locust/users.py:z,ro
+            - ./lib:/mnt/locust/lib:z,ro
+            - ./reports:/mnt/locust/reports:z
+        working_dir: /mnt/locust
+        user: "${UID:-1000}:${GID:-1000}"
+        environment:
+            # target and safety
+            - TARGET_HOST=${TARGET_HOST:-http://host.docker.internal:8080}
+            - HOST_HEADER=${HOST_HEADER:-}
+            - CONFIRM_PROD=${CONFIRM_PROD:-}
+            # test data
+            - SONG_URLS
+            - POOL_ROOMS=${POOL_ROOMS:-5}
+            - POOL_QUEUE_SIZE=${POOL_QUEUE_SIZE:-3}
+            - HOT_ROOM_SHARE=${HOT_ROOM_SHARE:-0.5}
+            - SSE_HOLD_SECONDS=${SSE_HOLD_SECONDS:-60}
+            # load shape: spike or empty (web UI or LOCUST_USERS)
+            - LOAD_SHAPE=${LOAD_SHAPE:-}
+            - SPIKE_BASE_USERS
+            - SPIKE_PEAK_USERS
+            - SPIKE_BASE_SECONDS
+            - SPIKE_PEAK_SECONDS
+            - SPIKE_RECOVER_SECONDS
+            # locust options (headless run with reports)
+            - LOCUST_HEADLESS=${LOCUST_HEADLESS:-false}
+            - LOCUST_USERS=${LOCUST_USERS:-20}
+            - LOCUST_SPAWN_RATE=${LOCUST_SPAWN_RATE:-2}
+            - LOCUST_RUN_TIME=${LOCUST_RUN_TIME:-1m}
+            - LOCUST_CSV=/mnt/locust/reports/run
+            - LOCUST_HTML=/mnt/locust/reports/run.html
+            - LOCUST_ONLY_SUMMARY=${LOCUST_ONLY_SUMMARY:-false}

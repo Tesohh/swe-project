@@ -25,7 +25,15 @@ class EntryResponse(Status):
     entry: EntryPayload
 
 
+class NextResponse(Status):
+    """The entry that started, or null when the player stopped at the end of the queue."""
+
+    entry: EntryPayload | None
+
+
 class QueueView(BaseModel):
+    """The full queue of one room."""
+
     order: list[EntryPayload]
     pending: list[EntryPayload]
     history: list[EntryPayload]
@@ -33,6 +41,8 @@ class QueueView(BaseModel):
 
 
 class RoomPublic(BaseModel):
+    """The fields of a room that a client sees."""
+
     id: int | None
     name: str
     user_id: int  # the host
@@ -41,8 +51,12 @@ class RoomPublic(BaseModel):
 
 
 class RoomCreated(Status):
+    """Id of the room that was created or edited."""
+
     room_id: int | None
 
 
 class DeleteUserResult(Status):
+    """Count of the rooms that went with a deleted user."""
+
     rooms_deleted: int
