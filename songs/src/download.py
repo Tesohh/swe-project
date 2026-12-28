@@ -14,6 +14,7 @@ from sqlmodel import select
 import src.db
 from src.models import Song
 from src.tagger import retry_due, tag_song
+from src.urls import checked_url, is_youtube
 
 SONGS_DIR = Path("./songs")
 PARTIAL_SUFFIXES = (".part", ".partial", ".frag", ".ytdl")
@@ -41,6 +42,11 @@ DOWNLOAD_OPTS = {
     "no_warnings": True,
     "js_runtimes": {"node": {"path": "/usr/bin/node"}},
 }
+
+
+def _opts_for(url: str) -> dict:
+    """yt-dlp options for url. A YouTube url cannot use the generic extractor, which can open other hosts."""
+    return {**DOWNLOAD_OPTS, "allowed_extractors": ["youtube.*"]} if is_youtube(url) else DOWNLOAD_OPTS
 
 
 def song_file(song_id: int | None) -> Path | None:
@@ -83,7 +89,7 @@ def _download_to(url: str, song_id: int | None) -> Path:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Song has no id")
 
     SONGS_DIR.mkdir(parents=True, exist_ok=True)
-    opts = {**DOWNLOAD_OPTS, "outtmpl": str(SONGS_DIR / f"{song_id}.%(ext)s")}
+    opts = {**_opts_for(url), "outtmpl": str(SONGS_DIR / f"{song_id}.%(ext)s")}
 
     with _song_lock(song_id):
         # another request may have written the file while this one waited for the lock
@@ -115,14 +121,15 @@ def ensure_file(song: Song) -> Path:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Song {song.id} has no source url to re-download")
 
     try:
-        return _download_to(song.source_url, song.id)
+        # the row can be older than the url check
+        return _download_to(checked_url(song.source_url), song.id)
     except _DownloadFailed as err:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Re-download of song {song.id} failed: {err}") from err
 
 
 def _extract_info(url: str) -> dict:
     try:
-        with yt_dlp.YoutubeDL(DOWNLOAD_OPTS) as ydl:
+        with yt_dlp.YoutubeDL(_opts_for(url)) as ydl:
             info = ydl.extract_info(url, download=False)
     except yt_dlp.utils.DownloadError as err:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Cannot read song from {url}: {err}") from err
@@ -140,18 +147,11 @@ SEARCH_OPTS = {
 }
 
 
-def download_url(query: str) -> str:
-    """Download url for query. A search text is not supported yet."""
-    if not query.startswith(("http://", "https://")):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Only a song url is accepted for now")
-    return query
-
-
 def _download_song(session: src.db.SessionDep, query: str) -> tuple[Song, Path | None]:
     """Blocking part of download_song. The path is set only for a song that still needs tags."""
     SONGS_DIR.mkdir(parents=True, exist_ok=True)
 
-    url = download_url(query)
+    url = checked_url(query)
     existing = session.exec(select(Song).where(Song.source_url == url)).first()
     if existing is not None:
         ensure_file(existing)

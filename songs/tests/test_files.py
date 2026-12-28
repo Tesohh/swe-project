@@ -1,8 +1,7 @@
 import pytest
-from fastapi import HTTPException
 
 import src.download
-from src.download import _download_to, _remove_partials, _song_lock, download_url, song_file
+from src.download import _download_to, _remove_partials, _song_lock, song_file
 
 
 @pytest.fixture
@@ -58,15 +57,3 @@ def test_download_to_skips_when_file_exists(songs_dir, ydl):
     (songs_dir / "1.mp3").write_bytes(b"x")
     assert _download_to("https://a.example/x", 1) == songs_dir / "1.mp3"
     assert ydl.download_calls == []
-
-
-@pytest.mark.parametrize("url", ["http://a.example/x", "https://a.example/x"])
-def test_download_url_accepts_urls(url):
-    assert download_url(url) == url
-
-
-@pytest.mark.parametrize("query", ["despacito", "ftp://a.example/x", ""])
-def test_download_url_refuses_other_text(query):
-    with pytest.raises(HTTPException) as err:
-        download_url(query)
-    assert err.value.status_code == 422

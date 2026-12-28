@@ -81,6 +81,25 @@ def test_download_search_text_is_422(client, ydl):
     assert ydl.extract_calls == []
 
 
+def test_download_other_host_is_422(client, session, ydl):
+    response = download(client, "https://a.example/song.mp3")
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Only YouTube urls are accepted"
+    assert session.exec(select(Song)).all() == []
+    assert ydl.extract_calls == []
+
+
+def test_download_extra_host_from_env(client, ydl, monkeypatch):
+    monkeypatch.setenv("SONG_EXTRA_HOSTS", "media")
+    ydl.infos["http://media/a.mp3"] = {"id": "a", "title": "a", "duration": 1}
+    assert download(client, "http://media/a.mp3").status_code == 200
+
+
+def test_download_youtube_uses_only_youtube_extractors(client, ydl):
+    download(client)
+    assert [opts["allowed_extractors"] for opts in ydl.opts_used] == [["youtube.*"]] * 2
+
+
 def test_download_unreadable_url_is_400(client, session):
     assert download(client, video_url("nope")).status_code == 400
     assert session.exec(select(Song)).all() == []
@@ -320,6 +339,15 @@ def test_stream_redownload_failure_is_502(client, ydl):
     (src.download.SONGS_DIR / f"{song_id}.mp3").unlink()
     ydl.fail_download.add(ABC)
     assert client.get(f"/song/stream/{song_id}").status_code == 502
+
+
+def test_stream_redownload_checks_the_host(client, session, ydl):
+    # a row that is older than the url check
+    song = Song(title="t", artist=None, found_by="x", source_url="https://a.example/x.mp3")
+    session.add(song)
+    session.commit()
+    assert client.get(f"/song/stream/{song.id}").status_code == 422
+    assert ydl.download_calls == []
 
 
 def test_stream_redownload_without_file_is_502(client, ydl):

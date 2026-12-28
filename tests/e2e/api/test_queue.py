@@ -162,6 +162,13 @@ def test_not_a_url_keeps_the_songs_error(host, guest):
     assert response.json()["detail"] == "Only a song url is accepted for now"
 
 
+def test_other_host_is_422(host, guest):
+    room_id = host.create_room()
+    response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "http://caddy/tone-1.mp3"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Only YouTube urls are accepted"
+
+
 def test_missing_source_is_400(host, guest):
     room_id = host.create_room()
     response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "http://media/missing.mp3"})

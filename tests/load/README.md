@@ -20,6 +20,8 @@ Start the stack with the e2e overlay, so the `media` container serves the songs:
 docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml -p swe-e2e up -d --build --wait
 ```
 
+The `songs` service accepts only YouTube urls by default. The overlay sets `SONG_EXTRA_HOSTS=media`, so that `songs` also accepts the `media` container.
+
 Start Locust and open `http://localhost:8089`:
 
 ```bash
@@ -46,10 +48,10 @@ The local services run `fastapi dev` (one process). The numbers show relative co
 
 ## Run on another server
 
-A run creates users and rooms on the target. Songs download from `SONG_URLS`, so give real urls that you approve. The run stops if the host is not local and `CONFIRM_PROD` is not `yes`.
+A run creates users and rooms on the target. Songs download from `SONG_URLS`, so give real urls that you approve. These must be YouTube urls. For another host, set `SONG_EXTRA_HOSTS` of the `songs` service on the target (comma list of host names, no port), and remove it after the run. The run stops if the host is not local and `CONFIRM_PROD` is not `yes`.
 
 ```bash
-TARGET_HOST=https://example.com CONFIRM_PROD=yes SONG_URLS=https://a.example/1.mp3,https://a.example/2.mp3 docker compose -f tests/load/docker-compose.yml up
+TARGET_HOST=https://example.com CONFIRM_PROD=yes SONG_URLS="https://youtu.be/<id 1>,https://youtu.be/<id 2>" docker compose -f tests/load/docker-compose.yml up
 ```
 
 ## Spike test
@@ -67,7 +69,7 @@ LOAD_SHAPE=spike SPIKE_PEAK_USERS=300 docker compose -f tests/load/docker-compos
 | `TARGET_HOST` | `http://host.docker.internal:8080` | gateway to test |
 | `HOST_HEADER` | `localhost` for a local target | `Host` header (`Caddyfile.dev` answers only for `localhost`) |
 | `CONFIRM_PROD` | empty | must be `yes` for a non-local target |
-| `SONG_URLS` | `http://media/tone-{1,2,3}.mp3` | comma list of song urls |
+| `SONG_URLS` | `http://media/tone-{1,2,3}.mp3` | comma list of song urls. `songs` must accept the hosts, see `SONG_EXTRA_HOSTS` above |
 | `POOL_ROOMS` | `5` | shared rooms |
 | `POOL_QUEUE_SIZE` | `3` | accepted songs per room. The maximum is the number of `SONG_URLS` |
 | `HOT_ROOM_SHARE` | `0.5` | share of guests in the first room |

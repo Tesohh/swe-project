@@ -99,7 +99,7 @@ async def download(url: str, session: src.db.SessionDep) -> SongResponse:
 @router.get(
     "/stream/{song_id}",
     response_class=FileResponse,
-    responses={200: {"content": {"audio/*": {}}, "description": "The audio file"}, **errors(404, 502)},
+    responses={200: {"content": {"audio/*": {}}, "description": "The audio file"}, **errors(404, 422, 502)},
 )
 def stream_song(song_id: int, session: src.db.SessionDep) -> FileResponse:
     """Streams the audio file of a song by its DB id. Supports Range requests for seeking."""
