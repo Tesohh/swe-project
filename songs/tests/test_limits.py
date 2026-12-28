@@ -12,7 +12,8 @@ from sqlmodel import select
 
 import src.download
 from src.models import Song
-from tests.conftest import video_url
+from src.urls import Source
+from tests.conftest import video_id, video_url
 
 RealYDL = yt_dlp.YoutubeDL
 real_probe = src.download._probe_duration
@@ -71,14 +72,13 @@ def test_planned_stream_message_is_422(client, session, ydl, monkeypatch, messag
 
 
 def test_video_url_with_list_uses_only_the_video(client, ydl):
-    url = f"{ABC}&list=PL1"
-    ydl.infos[url] = {"id": "abc", "title": "Song ABC", "duration": 200}
-    assert request(client, url).status_code == 200
+    assert request(client, f"{ABC}&list=PL1").status_code == 200
+    assert ydl.extract_calls == [ABC]
     assert all(opts["noplaylist"] for opts in ydl.opts_used)
 
 
 def test_reused_song_above_the_limit_is_422_and_keeps_row(client, session):
-    song = Song(title="t", artist=None, found_by=ABC, source_url=ABC, duration=1801)
+    song = Song(title="t", artist=None, found_by=ABC, source="youtube", source_id=video_id("abc"), source_url=ABC, duration=1801)
     session.add(song)
     session.commit()
     response = request(client)
@@ -149,6 +149,7 @@ def real_ydl(monkeypatch):
     monkeypatch.setattr(yt_dlp, "YoutubeDL", RealYDL)
     # the server has a port, which the check refuses
     monkeypatch.setattr(src.download, "checked_url", lambda url: url)
+    monkeypatch.setattr(src.download, "source_of", lambda url: Source("url", url, url))
     yield f"http://127.0.0.1:{server.server_port}"
     server.shutdown()
     server.server_close()

@@ -47,7 +47,7 @@ Environment variables of the `songs` service:
 | `SONG_EXTRA_HOSTS` | empty | comma list of hosts that are accepted in addition to YouTube. Only for tests, do not set it in production |
 | `YTDLP_COOKIES_FILE` | empty | path of a cookies file for `yt-dlp`. With no variable or no file, `yt-dlp` uses no cookies |
 
-A song can have a maximum of 30 minutes and 200 MB. Live streams, planned streams and playlists are refused.
+A song can have a maximum of 30 minutes and 200 MB. Live streams, planned streams, playlists and clips are refused.
 
 ## YouTube cookies
 
@@ -134,6 +134,11 @@ docker stop swe-migrations
 docker compose exec <service> uv run --no-sync alembic current
 docker compose exec <service> uv run --no-sync alembic upgrade head
 ```
+
+## Duplicate songs in an old database
+
+`songs` migration `0003` permits one row per video. If the database has two rows of the same video, the service stops with the message "Song ids with the same video" and changes nothing.
+Reset the databases as below, or remove the duplicate rows by hand. The queues and bans in `postgres-queues` use the song ids.
 
 ## Reset an old database
 

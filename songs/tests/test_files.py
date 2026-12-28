@@ -1,7 +1,8 @@
 import pytest
 
 import src.download
-from src.download import _download_to, _remove_files, _song_lock, song_file
+from src.download import _remove_files, _song_lock, ensure_file, song_file
+from src.models import Song
 
 
 @pytest.fixture
@@ -53,7 +54,10 @@ def test_song_lock_is_per_id():
     assert _song_lock(1) is not _song_lock(2)
 
 
-def test_download_to_skips_when_file_exists(songs_dir, ydl):
-    (songs_dir / "1.mp3").write_bytes(b"x")
-    assert _download_to("https://a.example/x", 1) == songs_dir / "1.mp3"
+def test_ensure_file_skips_the_download_when_the_file_exists(songs_dir, session, ydl):
+    song = Song(title="t", artist=None, found_by="x", source_url="https://youtu.be/x")
+    session.add(song)
+    session.commit()
+    (songs_dir / f"{song.id}.mp3").write_bytes(b"x")
+    assert ensure_file(session, song) == songs_dir / f"{song.id}.mp3"
     assert ydl.download_calls == []

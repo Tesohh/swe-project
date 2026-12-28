@@ -8,7 +8,7 @@ from sqlmodel import select
 
 import src.download
 from src.models import Song, TaggerResult
-from tests.conftest import TAG_RESULT, video_url
+from tests.conftest import TAG_RESULT, video_id, video_url
 
 ABC = video_url("abc")
 
@@ -47,7 +47,7 @@ def test_download_stores_row_and_file(client, session, ydl):
     assert song["artist"] == "Chan"  # no artist field, so the uploader
     assert song["source_url"] == ABC
     assert song["found_by"] == ABC
-    assert song["source_id"] == "abc"
+    assert song["source_id"] == video_id("abc")
     assert song["duration"] == 200
     assert song["filename"] == f"{song['id']}.mp3"
     assert songs_on_disk() == [f"{song['id']}.mp3"]
@@ -92,7 +92,9 @@ def test_download_other_host_is_422(client, session, ydl):
 def test_download_extra_host_from_env(client, ydl, monkeypatch):
     monkeypatch.setenv("SONG_EXTRA_HOSTS", "media")
     ydl.infos["http://media/a.mp3"] = {"id": "a", "title": "a", "duration": 1}
-    assert download(client, "http://media/a.mp3").status_code == 200
+    song = download(client, "http://media/a.mp3").json()["song"]
+    # the yt-dlp id of another host is only a file name, so the url is the id
+    assert (song["source_id"], song["source_url"]) == ("http://media/a.mp3", "http://media/a.mp3")
 
 
 def test_download_youtube_uses_only_youtube_extractors(client, ydl):
@@ -465,7 +467,7 @@ def test_internal_songs_non_int_id_is_422(client):
 
 
 def test_internal_embeddings(client, tagger, ydl):
-    ydl.infos[video_url("def")] = {"id": "def", "title": "Song DEF"}
+    ydl.infos[video_url("def")] = {"id": video_id("def"), "title": "Song DEF"}
     tagged = download(client).json()["song"]["id"]
     tagger["analyze"].respond(500)
     untagged = download(client, video_url("def")).json()["song"]["id"]

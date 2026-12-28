@@ -1,11 +1,20 @@
-"""Check of the urls that yt-dlp may open."""
+"""Check of the urls that yt-dlp may open, and the identity of the song that a url names."""
 
 import os
-from urllib.parse import urlsplit
+import re
+from typing import NamedTuple
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import HTTPException, status
 
 YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"})
+YOUTUBE = "youtube"
+OTHER = "url"  # source of the other hosts. Their yt-dlp ids are not unique, so the url is the id
+VIDEO_ID = re.compile(r"[0-9A-Za-z_-]{11}")
+# paths with the video id after them, on the hosts of youtube.com
+VIDEO_PATHS = frozenset({"shorts", "live", "embed", "v", "e"})
+# 11 characters, but not a video
+NOT_VIDEO_IDS = frozenset({"videoseries", "live_stream"})
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -43,3 +52,52 @@ def checked_url(query: str) -> str:
         raise _refused("Only YouTube urls are accepted")
     # yt-dlp reads options from the fragment
     return parts._replace(netloc=host, fragment="").geturl()
+
+
+class Source(NamedTuple):
+    """Identity of a song. Two urls with the same source and source_id are the same song."""
+
+    source: str
+    source_id: str | None  # None: only yt-dlp can find the id, eg. for a playlist
+    url: str  # for yt-dlp and Song.source_url. The standard form when the id is known
+
+
+def _is_video_id(value: str | None) -> bool:
+    return value is not None and VIDEO_ID.fullmatch(value) is not None and value not in NOT_VIDEO_IDS
+
+
+def youtube_source(video_id: str) -> Source:
+    return Source(YOUTUBE, video_id, f"https://www.youtube.com/watch?v={video_id}")
+
+
+def _video_id(url: str) -> str | None:
+    """Video id in a YouTube url, or None if the url does not have one that is complete."""
+    parts = urlsplit(url)
+    path = parts.path.strip("/").split("/")
+    video_id = None
+    if parts.hostname == "youtu.be":
+        video_id = path[0]
+    elif path == ["watch"]:
+        video_id = parse_qs(parts.query).get("v", [None])[0]
+    elif len(path) > 1 and path[0] in VIDEO_PATHS:
+        video_id = path[1]
+    return video_id if _is_video_id(video_id) else None
+
+
+def source_of(query: str) -> Source:
+    """Source of the song that query names, with no network call. 422 if the url is not accepted."""
+    url = checked_url(query)
+    if not is_youtube(url):
+        return Source(OTHER, url, url)
+    if urlsplit(url).path.startswith("/clip/"):
+        # a clip is a part of a video, and its metadata does not name the video
+        raise _refused("A clip is not accepted. Use the url of the full song")
+    video_id = _video_id(url)
+    return Source(YOUTUBE, None, url) if video_id is None else youtube_source(video_id)
+
+
+def confirmed_source(source: Source, info: dict) -> Source | None:
+    """Source with the video id that yt-dlp found, which is the correct one. None if there is no video id."""
+    if source.source != YOUTUBE:
+        return source
+    return youtube_source(info["id"]) if _is_video_id(info.get("id")) else None

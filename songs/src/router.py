@@ -10,8 +10,9 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
 
 import src.db
-from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, song_file, song_or_404
+from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, find_song, song_file, song_or_404
 from src.models import Song, TaggerResult
+from src.urls import source_of
 from src.ytdlp import error_text, open_ydl
 
 router = APIRouter(prefix="/song")
@@ -36,6 +37,12 @@ class SongList(BaseModel):
     """Songs, for the other services."""
 
     songs: list[SongPayload]
+
+
+class SongLookup(BaseModel):
+    """Result of a song lookup, for the other services."""
+
+    song_id: int | None  # null = new song, or only yt-dlp can find the video id of the url
 
 
 class SongEmbedding(BaseModel):
@@ -99,7 +106,7 @@ def stream_song(song_id: int, session: src.db.SessionDep) -> FileResponse:
     """Streams the audio file of a song by its DB id. Supports Range requests for seeking."""
     song = song_or_404(session, song_id)
     # the row exists but the file does not, so the song is downloaded again
-    path = ensure_file(song)
+    path = ensure_file(session, song)
 
     return FileResponse(path, media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))
 
@@ -146,6 +153,13 @@ async def song_from_url(body: FromUrlBody, session: src.db.SessionDep) -> SongEn
     """Downloads the song that query names, or reuses it. Called by the queues service."""
     song = await download_song(session, body.query)
     return SongEnvelope(song=song_payload(song, song_file(song.id)))
+
+
+@internal.get("/songs/lookup", responses=errors(422))
+def lookup_song(session: src.db.SessionDep, query: Annotated[str, Query(min_length=1)]) -> SongLookup:
+    """Id of the song that query names, with no network call and no download."""
+    song = find_song(session, source_of(query))
+    return SongLookup(song_id=song.id if song else None)
 
 
 @internal.get("/songs")

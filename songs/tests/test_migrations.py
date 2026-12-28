@@ -98,3 +98,50 @@ def test_migrate_keeps_the_service_logs(empty_engine):
     src.db.migrate()
     assert not log.disabled
     assert (root.level, root.handlers) == before
+
+
+# --- 0003, source of the old rows ---
+
+
+def songs_before_0003(engine: Engine, *rows: tuple[str | None, str | None]) -> None:
+    """Database at 0002, with songs of these source_url and source_id."""
+    command.upgrade(src.db.alembic_config(), "0002")
+    with engine.begin() as conn:
+        for url, source_id in rows:
+            conn.execute(
+                text("INSERT INTO songs (title, found_by, source_url, source_id) VALUES ('t', 'typed', :url, :source_id)"), {"url": url, "source_id": source_id}
+            )
+
+
+def song_rows(engine: Engine, columns: str) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(row) for row in conn.execute(text(f"SELECT {columns} FROM songs ORDER BY id"))]
+
+
+def test_source_of_old_songs(empty_engine):
+    songs_before_0003(
+        empty_engine, ("https://youtu.be/abcdefghijk?si=x", "abcdefghijk"), ("http://media/tone-1.mp3", "tone-1"), ("http://b/tone-1.mp3", "tone-1"), (None, None)
+    )
+    src.db.migrate()
+    assert song_rows(empty_engine, "source, source_id, source_url, found_by") == [
+        ("youtube", "abcdefghijk", "https://www.youtube.com/watch?v=abcdefghijk", "typed"),
+        ("url", "http://media/tone-1.mp3", "http://media/tone-1.mp3", "typed"),
+        ("url", "http://b/tone-1.mp3", "http://b/tone-1.mp3", "typed"),
+        (None, None, None, "typed"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        ([("https://youtu.be/abcdefghijk", "abcdefghijk"), ("https://www.youtube.com/watch?v=abcdefghijk", "abcdefghijk")], r"same video: \[\[1, 2\]\]"),
+        ([("https://youtu.be/abcdefghijk", None)], r"no video id: \[1\]"),
+    ],
+)
+def test_old_songs_with_no_clear_source_stop_the_migration(empty_engine, rows, message):
+    songs_before_0003(empty_engine, *rows)
+    with pytest.raises(CommandError, match=message):
+        src.db.migrate()
+    # nothing is lost or half changed
+    assert song_rows(empty_engine, "source_url, source_id") == rows
+    assert song_rows(empty_engine, "(SELECT version_num FROM alembic_version)")[0] == ("0002",)
