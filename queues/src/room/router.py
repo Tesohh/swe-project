@@ -1,3 +1,5 @@
+"""Room routes: create, edit, delete, read, and the live event stream."""
+
 import asyncio
 from collections.abc import AsyncIterable
 
@@ -12,13 +14,15 @@ import src.db
 import src.models
 from src.events import events
 from src.models import Room
-from src.queue.order import required_id
+from src.queue.order import owned_room, required_id
 from src.schemas import RoomCreated, RoomPublic
 
 router = APIRouter(prefix="/room")
 
 
 class CreateRoomBody(BaseModel):
+    """Fields of a new room."""
+
     name: str
     password: str | None = None
     description: str | None = None
@@ -59,16 +63,9 @@ def room_public(room: Room) -> RoomPublic:
     )
 
 
-def get_owned_room(session: src.db.SessionDep, room_id: int, user: CurrentUserDep) -> src.models.Room:
-    room = session.get(src.models.Room, room_id)
-    if room is None:
-        raise HTTPException(status_code=404, detail="Room not found")
-    if room.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Only the host can manage this room")
-    return room
-
-
 class EditRoomBody(BaseModel):
+    """Fields to change. A field that is not sent stays the same."""
+
     name: str | None = None
     password: str | None = None
     description: str | None = None
@@ -77,7 +74,7 @@ class EditRoomBody(BaseModel):
 @router.put("/edit/{room_id}", responses=errors(401, 403, 404, 409))
 def edit_room(session: src.db.SessionDep, user: CurrentUserDep, room_id: int, body: EditRoomBody) -> RoomCreated:
     """Changes the name, password or description of room_id, host only. A field that is not sent stays the same. An empty password removes the password."""
-    room = get_owned_room(session, room_id, user)
+    room = owned_room(session, room_id, user)
 
     if body.name is not None and body.name != room.name:
         clash = session.exec(select(src.models.Room).where(src.models.Room.name == body.name)).first()
@@ -101,7 +98,7 @@ def edit_room(session: src.db.SessionDep, user: CurrentUserDep, room_id: int, bo
 @router.delete("/delete/{room_id}", responses=errors(401, 403, 404))
 def delete_room(session: src.db.SessionDep, user: CurrentUserDep, room_id: int) -> Status:
     """Deletes room_id with its queue, votes and bans, host only."""
-    room = get_owned_room(session, room_id, user)
+    room = owned_room(session, room_id, user)
     session.delete(room)
     session.commit()
     events.publish(room_id, {"topic": "room", "type": "deleted"})
@@ -122,8 +119,8 @@ async def stream_room_events(room_id: int) -> AsyncIterable[ServerSentEvent]:
 
     Each event has `event` set to its topic and a JSON `data` with `topic`, `type`, and for queue events an `entry_id`.
     - room: `edited`, `deleted`, or `missing` (room_id does not exist, and the stream ends).
-    - queue: `requested`, `accepted`, `ordered`, `playing`, `paused`, `deleted`, `voted` (with `weight`), `unvoted`,
-      `banned` and `unbanned` (with `song_id`).
+    - queue: `requested`, `accepted`, `ordered`, `playing`, `paused`, `stopped` (the last track ended, with its
+      `entry_id`), `deleted`, `voted` (with `weight`), `unvoted`, `banned` and `unbanned` (with `song_id`).
     A comment `ping` is sent every 30 seconds to keep the connection open.
     """
     with src.db.Session(src.db.engine) as session:

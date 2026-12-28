@@ -255,12 +255,93 @@ def test_next_amount_zero_is_422(client, room, three):
     assert host_put(client, f"/room/{room}/queue/next", params={"amount": 0}).status_code == 422
 
 
-def test_next_entry_without_upvote_is_409(client, room):
-    a = add_queued(client, room, 1)
+def downvote(client, room_id: int, *entry_ids: int) -> None:
+    """Turns the upvote of GUEST into a downvote, so the entries are not playable."""
     as_user(client, GUEST)
-    client.put(f"/room/{room}/queue/vote/{a}", params={"direction": "down"})
+    for entry_id in entry_ids:
+        assert client.put(f"/room/{room_id}/queue/vote/{entry_id}", params={"direction": "down"}).status_code == 200
+
+
+def test_next_on_entry_without_upvote_is_409(client, room):
+    a = add_queued(client, room, 1)
+    downvote(client, room, a)
     assert host_put(client, f"/room/{room}/queue/next").status_code == 409
     assert by_id(room)[a].state == "queued"
+
+
+def test_next_skips_entries_that_are_not_playable(client, room, three):
+    downvote(client, room, three[0])
+    as_user(client, GUEST)
+    client.delete(f"/room/{room}/queue/vote/{three[1]}")  # score 0
+    response = host_put(client, f"/room/{room}/queue/next")
+    assert response.status_code == 200
+    assert response.json()["entry"]["id"] == three[2]
+    assert states(room) == {three[0]: "queued", three[1]: "queued", three[2]: "playing"}
+    assert order(room) == [three[2], three[0], three[1]]
+    check_invariants(room)
+
+
+def test_next_amount_counts_playable_entries_only(client, room, three):
+    d = add_queued(client, room, 4)
+    host_put(client, f"/room/{room}/queue/next")  # 0 plays
+    downvote(client, room, three[1])
+    assert host_put(client, f"/room/{room}/queue/next", params={"amount": 2}).status_code == 200
+    assert by_id(room)[d].state == "playing"
+    assert order(room) == [d, three[1], three[2]]
+    check_invariants(room)
+
+
+def test_next_starts_entry_with_lower_id(client, room, three):
+    host_put(client, f"/room/{room}/queue/move/{three[2]}", json={"position": 0})
+    host_put(client, f"/room/{room}/queue/next")  # 2 plays
+    assert host_put(client, f"/room/{room}/queue/next").status_code == 200
+    assert states(room) == {three[0]: "playing", three[1]: "queued", three[2]: "played"}
+    check_invariants(room)
+
+
+@pytest.mark.parametrize("pause", [False, True])
+def test_next_ends_last_song(client, room, published, pause):
+    a = add_queued(client, room, 1)
+    host_put(client, f"/room/{room}/queue/next")
+    if pause:
+        host_put(client, f"/room/{room}/queue/toggle")
+    response = host_put(client, f"/room/{room}/queue/next")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "entry": None}
+    assert states(room) == {a: "played"}
+    assert [e["id"] for e in queue_of(client, room)["history"]] == [a]
+    assert published[-1] == (room, {"topic": "queue", "type": "stopped", "entry_id": a})
+    check_invariants(room)
+
+    before = snapshot(room)
+    assert host_put(client, f"/room/{room}/queue/next").status_code == 409  # nothing plays now
+    assert snapshot(room) == before
+
+
+def test_next_ends_song_and_keeps_entries_that_are_not_playable(client, room, three):
+    host_put(client, f"/room/{room}/queue/next")
+    downvote(client, room, three[1], three[2])
+    assert host_put(client, f"/room/{room}/queue/next").json()["entry"] is None
+    assert states(room) == {three[0]: "played", three[1]: "queued", three[2]: "queued"}
+    assert order(room) == [three[1], three[2]]
+    check_invariants(room)
+
+
+def test_next_amount_two_on_last_song_is_409(client, room, published):
+    add_queued(client, room, 1)
+    host_put(client, f"/room/{room}/queue/next")
+    before = snapshot(room)
+    sent = len(published)
+    assert host_put(client, f"/room/{room}/queue/next", params={"amount": 2}).status_code == 409
+    assert snapshot(room) == before
+    assert len(published) == sent
+
+
+def test_next_amount_past_playable_entries_is_409(client, room, started):
+    downvote(client, room, started[1])
+    before = snapshot(room)
+    assert host_put(client, f"/room/{room}/queue/next", params={"amount": 2}).status_code == 409
+    assert snapshot(room) == before
 
 
 # --- toggle ---
@@ -330,8 +411,9 @@ def test_prev_restores_last_played(client, room, three):
     assert response.status_code == 200
     rows = by_id(room)
     assert rows[three[0]].state == "playing"
-    assert rows[three[1]].state == "played"
-    assert order(room)[0] == three[0]
+    assert rows[three[1]].state == "queued"
+    assert rows[three[1]].played_at is None
+    assert order(room) == three
     check_invariants(room)
 
 
@@ -344,7 +426,9 @@ def test_prev_without_history_is_409(client, room, three):
 def test_prev_amount_past_history_is_409(client, room, three):
     host_put(client, f"/room/{room}/queue/next")
     host_put(client, f"/room/{room}/queue/next")
+    before = snapshot(room)
     assert host_put(client, f"/room/{room}/queue/prev", params={"amount": 5}).status_code == 409
+    assert snapshot(room) == before
 
 
 # --- ban / unban / remove ---
@@ -563,7 +647,8 @@ def test_prev_amount_two(client, room, three):
     for _ in three:
         host_put(client, f"/room/{room}/queue/next")  # 2 plays at the end
     assert host_put(client, f"/room/{room}/queue/prev", params={"amount": 2}).status_code == 200
-    assert states(room) == {three[0]: "playing", three[1]: "played", three[2]: "played"}
+    assert states(room) == {three[0]: "playing", three[1]: "queued", three[2]: "queued"}
+    assert order(room) == three
     check_invariants(room)
 
 
@@ -585,17 +670,59 @@ def test_prev_while_paused(client, room, paused):
     assert host_put(client, f"/room/{room}/queue/prev").status_code == 200
     rows = by_id(room)
     assert rows[paused[0]].state == "playing"
-    assert rows[paused[1]].state == "played"
+    assert rows[paused[1]].state == "queued"
     check_invariants(room)
 
 
-def test_prev_twice_goes_back_to_track_of_first_prev(client, room, three):
-    # record behavior: prev sorts by played_at, so the second prev starts the track that the first prev ended
+def test_prev_twice_goes_back_two_songs(client, room, three):
     for _ in three:
         host_put(client, f"/room/{room}/queue/next")  # 2 plays at the end
     host_put(client, f"/room/{room}/queue/prev")
-    assert by_id(room)[three[1]].state == "playing"
+    assert order(room) == [three[1], three[2]]
     assert host_put(client, f"/room/{room}/queue/prev").status_code == 200
+    assert states(room) == {three[0]: "playing", three[1]: "queued", three[2]: "queued"}
+    assert order(room) == three
+    check_invariants(room)
+
+
+def test_next_after_prev_plays_the_song_that_was_left(client, room, three):
+    host_put(client, f"/room/{room}/queue/next")
+    host_put(client, f"/room/{room}/queue/next")  # 0 played, 1 plays
+    host_put(client, f"/room/{room}/queue/prev")
+    assert host_put(client, f"/room/{room}/queue/next").json()["entry"]["id"] == three[1]
+    assert states(room) == {three[0]: "played", three[1]: "playing", three[2]: "queued"}
+    assert order(room) == [three[1], three[2]]
+    check_invariants(room)
+
+
+@pytest.mark.parametrize("single_calls", [False, True])
+def test_prev_amount_gives_same_order_as_single_calls(client, room, single_calls):
+    a, b, c, d, e = [add_queued(client, room, song) for song in range(1, 6)]
+    # play order differs from id order
+    host_put(client, f"/room/{room}/queue/move/{c}", json={"position": 0})
+    host_put(client, f"/room/{room}/queue/move/{b}", json={"position": 1})
+    for _ in range(4):
+        host_put(client, f"/room/{room}/queue/next")  # c, b, a played, d plays
+    assert order(room) == [d, e]
+
+    if single_calls:
+        for _ in range(3):
+            assert host_put(client, f"/room/{room}/queue/prev").status_code == 200
+    else:
+        assert host_put(client, f"/room/{room}/queue/prev", params={"amount": 3}).status_code == 200
+    assert order(room) == [c, b, a, d, e]
+    rows = by_id(room)
+    assert rows[c].state == "playing"
+    assert all(rows[entry].state == "queued" and rows[entry].played_at is None for entry in (b, a, d, e))
+    check_invariants(room)
+
+
+def test_prev_after_the_last_song_ended(client, room, three):
+    for _ in range(4):
+        host_put(client, f"/room/{room}/queue/next")
+    assert playing(room) == []
+    assert host_put(client, f"/room/{room}/queue/prev").status_code == 200
+    assert order(room) == [three[2]]
     assert states(room) == {three[0]: "played", three[1]: "played", three[2]: "playing"}
     check_invariants(room)
 

@@ -17,6 +17,9 @@ def test_queue_events_arrive(host, guest, listen):
     host.client.put(f"/api/room/{room_id}/queue/next")
     assert listener.wait_for("playing")["entry_id"] == entry_id
 
+    host.client.put(f"/api/room/{room_id}/queue/next")
+    assert listener.wait_for("stopped") == {"topic": "queue", "type": "stopped", "entry_id": entry_id}
+
     host.client.delete(f"/api/room/delete/{room_id}")
     assert listener.wait_for("deleted")["topic"] == "room"
 
