@@ -20,12 +20,14 @@ from src.queue.order import (
     unban,
 )
 from src.queue.payload import single_payload
-from src.schemas import EntryResponse
+from src.schemas import EntryResponse, NextResponse
 
 router = APIRouter(prefix="/room")
 
 
 class MoveBody(BaseModel):
+    """The new place of an entry in the order."""
+
     position: int = Field(ge=0)
 
 
@@ -84,13 +86,20 @@ async def play_next_entry(
     user: CurrentUserDep,
     room_id: int,
     amount: int = Query(default=1, ge=1),
-) -> EntryResponse:
-    """Ends the track that plays and starts the entry amount places ahead in the order, host only."""
+) -> NextResponse:
+    """Ends the track that plays and starts the playable entry amount places ahead in the order, host only.
+
+    Entries with a score of 0 or less are skipped and stay in the order.
+    When amount is 1 and no playable entry is ahead, the track ends, the room plays nothing and `entry` is null.
+    409 when nothing plays and nothing is playable, or when amount (above 1) is past the playable entries.
+    """
     owned_room(session, room_id, user)
-    entry = play_next(session, room_id, amount)
+    entry, stopped = play_next(session, room_id, amount)
     entry_id = required_id(entry.id, "queue entry")
-    events.publish(room_id, {"topic": "queue", "type": "playing", "entry_id": entry_id})
-    return EntryResponse(entry=await single_payload(session, room_id, entry_id, None))
+    events.publish(room_id, {"topic": "queue", "type": "stopped" if stopped else "playing", "entry_id": entry_id})
+    if stopped:
+        return NextResponse(entry=None)
+    return NextResponse(entry=await single_payload(session, room_id, entry_id, None))
 
 
 @router.put("/{room_id}/queue/prev", responses=errors(401, 403, 404, 409, 502))
@@ -100,7 +109,11 @@ async def play_prev_entry(
     room_id: int,
     amount: int = Query(default=1, ge=1),
 ) -> EntryResponse:
-    """Ends the track that plays and starts the track played amount tracks before it, host only."""
+    """Starts the track played amount tracks before the current one, host only.
+
+    The current track and the passed tracks go back to the order, directly after the started track.
+    409 when amount is past the history, or when the target has a score of 0 or less.
+    """
     owned_room(session, room_id, user)
     entry = play_prev(session, room_id, amount)
     entry_id = required_id(entry.id, "queue entry")

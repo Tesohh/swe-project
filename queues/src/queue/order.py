@@ -9,6 +9,7 @@ import datetime
 
 from common.auth import CurrentUser
 from fastapi import HTTPException, status
+from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, func, select
 
 from src.models import ORDERED_STATES, QueueItem, Room, RoomBan, Vote
@@ -33,7 +34,7 @@ def owned_room(session: Session, room_id: int, user: CurrentUser) -> Room:
     return room
 
 
-def _transaction(session: Session):
+def _transaction(session: Session) -> SessionTransaction:
     """Closes the transaction that the dependencies opened, then opens a fresh one."""
     session.commit()
     return session.begin()
@@ -159,14 +160,13 @@ def score_of(session: Session, entry_id: int) -> int:
     return int(total or 0)
 
 
-def _finish_current(session: Session, room_id: int) -> None:
-    """Moves the entry that plays to played history and drops its position."""
-    current = current_entry(session, room_id)
-    if current is None:
-        return
+def _finish(session: Session, current: QueueItem) -> None:
+    """Moves current to played history and drops its position."""
     current.state = "played"
     current.position = None
     session.add(current)
+    # the player slot must be free in the db before the next entry takes it
+    session.flush()
 
 
 def move(session: Session, room_id: int, item_id: int, position: int) -> QueueItem:
@@ -224,74 +224,83 @@ def toggle_player(session: Session, room_id: int) -> QueueItem:
         return current
 
 
-def play_next(session: Session, room_id: int, amount: int = 1) -> QueueItem:
-    """Ends the track that plays and starts the entry amount places ahead in the order.
+def play_next(session: Session, room_id: int, amount: int = 1) -> tuple[QueueItem, bool]:
+    """Ends the track that plays and starts the playable entry amount places ahead in the order.
     Skipped entries stay in the order, they never played.
+
+    Returns the started entry and False. When no playable entry is ahead of the current track and
+    amount is 1, the player stops: returns the ended entry and True.
     """
     with _transaction(session):
         _lock_room(session, room_id)
         current = current_entry(session, room_id)
-        ids = ordered_ids(session, room_id)
-        # the entry that plays sits at slot 0, so the entries ahead start after it
-        ahead = ids[1:] if current is not None else ids
-        if amount > len(ahead):
-            raise HTTPException(status.HTTP_409_CONFLICT, f"Only {len(ahead)} entries ahead in this room")
+        ahead = ordered_ids(session, room_id)
+        if current is not None:
+            ahead.remove(required_id(current.id, "queue entry"))
+        scores = vote_counts(session, ahead)
+        playable = [entry_id for entry_id in ahead if scores.get(entry_id, 0) > 0]
 
-        entry_id = ahead[amount - 1]
-        if score_of(session, entry_id) <= 0:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"Entry {entry_id} has no upvote, so it stays out of the player",
-            )
+        if current is not None and not playable and amount == 1:
+            _finish(session, current)
+            _renumber(session, room_id, ahead)
+            session.flush()
+            session.refresh(current)
+            return current, True
 
-        _finish_current(session, room_id)
-        return _start(session, room_id, entry_id)
+        if amount > len(playable):
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Only {len(playable)} playable entries ahead in this room")
+
+        entry_id = playable[amount - 1]
+        if current is not None:
+            _finish(session, current)
+        ahead.remove(entry_id)
+        return _start(session, room_id, entry_id, ahead), False
 
 
-def _start(session: Session, room_id: int, entry_id: int) -> QueueItem:
-    """Moves entry entry_id to playing at the first slot. Callers hold the room lock."""
+def _start(session: Session, room_id: int, entry_id: int, rest: list[int]) -> QueueItem:
+    """Moves entry entry_id to playing at the first slot, with the entries of rest after it. Callers hold the room lock."""
     entry = session.get(QueueItem, entry_id)
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Queue entry not found")
     entry.state = "playing"
     entry.played_at = datetime.datetime.now(datetime.UTC)
     session.add(entry)
-    ids = ordered_ids(session, room_id)
-    if entry_id in ids:
-        ids.remove(entry_id)
-        ids.insert(0, entry_id)
-    _renumber(session, room_id, ids)
+    _renumber(session, room_id, [entry_id, *rest])
     session.flush()
     session.refresh(entry)
     return entry
 
 
 def play_prev(session: Session, room_id: int, amount: int = 1) -> QueueItem:
-    """Ends the track that plays and starts the track played amount tracks before it."""
+    """Starts the track played amount tracks before the current one.
+    The current entry and the passed history entries go back to the order after it, in their play order.
+    """
     with _transaction(session):
         _lock_room(session, room_id)
-        current = current_entry(session, room_id)
-        current_id = current.id if current is not None else None
-        _finish_current(session, room_id)
-        played = session.exec(
+        history = session.exec(
             select(QueueItem).where(QueueItem.room_id == room_id, QueueItem.state == "played").order_by(col(QueueItem.played_at).desc())
         ).all()
-        history = [row for row in played if row.id != current_id]
         if amount > len(history):
             raise HTTPException(status.HTTP_409_CONFLICT, f"Only {len(history)} tracks played before this one")
 
-        entry = history[amount - 1]
-        entry_id = required_id(entry.id, "queue entry")
+        entry_id = required_id(history[amount - 1].id, "queue entry")
         if score_of(session, entry_id) <= 0:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 f"Entry {entry_id} has no upvote, so it stays out of the player",
             )
 
-        entry.state = "queued"
-        session.add(entry)
+        passed = list(reversed(history[: amount - 1]))
+        # the current entry holds the first slot, so it already follows the passed entries
+        rest = [required_id(row.id, "queue entry") for row in passed] + ordered_ids(session, room_id)
+        current = current_entry(session, room_id)
+        for row in [*passed, current] if current is not None else passed:
+            row.state = "queued"
+            row.played_at = None
+            session.add(row)
+        # the player slot must be free in the db before the next entry takes it
         session.flush()
-        return _start(session, room_id, entry_id)
+        return _start(session, room_id, entry_id, rest)
 
 
 def remove_entry(session: Session, room_id: int, item_id: int) -> None:

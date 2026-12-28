@@ -31,6 +31,8 @@ router = APIRouter(prefix="/room")
 
 
 class RequestBody(BaseModel):
+    """The song that a guest asks for."""
+
     query: str = Field(min_length=1)  # url of the song, a search text comes later
 
 
