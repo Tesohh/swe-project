@@ -6,9 +6,11 @@ import pytest
 import yt_dlp
 from sqlmodel import select
 
+import src.db
 import src.download
 from src.models import Song, TaggerResult
 from tests.conftest import TAG_RESULT, video_id, video_url
+from tests.helpers import download_id, request_song
 
 ABC = video_url("abc")
 
@@ -28,7 +30,7 @@ PAYLOAD_KEYS = {
 
 
 def download(client, url=ABC):
-    return client.post("/internal/songs/from-url", json={"query": url})
+    return request_song(client, url)
 
 
 def songs_on_disk() -> list[str]:
@@ -137,17 +139,48 @@ def test_download_reuse_redownload_failure_is_502_and_keeps_row(client, session,
     assert songs_on_disk() == []
 
 
-def test_failed_download_removes_row_and_partials(client, session, ydl):
+def test_failed_download_keeps_the_row_for_a_new_try(client, session, ydl):
     ydl.fail_download.add(ABC)
     assert download(client).status_code == 502
-    assert session.exec(select(Song)).all() == []
+    song_id = session.exec(select(Song)).one().id
     assert songs_on_disk() == []
 
+    ydl.fail_download.clear()
+    assert download(client).json()["song"]["id"] == song_id
+    assert songs_on_disk() == [f"{song_id}.mp3"]
+    # the second request uses the row
+    assert ydl.extract_calls == [ABC]
 
-def test_download_without_file_is_502(client, session, ydl):
+
+def test_metadata_saves_the_row_and_downloads_nothing(client, session, ydl, tagger):
+    song = client.post("/internal/songs/metadata", json={"query": ABC}).json()["song"]
+    assert (song["title"], song["filename"], song["tagger_result"]) == ("Song ABC", None, None)
+    assert session.get(Song, song["id"]) is not None
+    assert ydl.download_calls == []
+    assert tagger["analyze"].call_count == 0
+    # the queue read needs the row before the download
+    assert client.get("/internal/songs", params={"ids": [song["id"]]}).json()["songs"] == [song]
+
+
+def test_download_of_an_unknown_song_is_404(client):
+    assert download_id(client, 999).status_code == 404
+
+
+def test_no_database_connection_during_the_tagging(client, tagger):
+    used = []
+
+    def analyze(request):
+        used.append(src.db.engine.pool.checkedout())
+        return httpx.Response(200, json=TAG_RESULT)
+
+    tagger["analyze"].mock(side_effect=analyze)
+    assert download(client).status_code == 200
+    assert used == [0]
+
+
+def test_download_without_file_is_502(client, ydl):
     ydl.write_nothing.add(ABC)
     assert download(client).status_code == 502
-    assert session.exec(select(Song)).all() == []
 
 
 # --- tagger ---
@@ -445,8 +478,8 @@ def test_public_download_route_does_not_exist(client, ydl):
     assert ydl.extract_calls == []
 
 
-def test_internal_from_url_empty_query_is_422(client):
-    assert client.post("/internal/songs/from-url", json={"query": ""}).status_code == 422
+def test_internal_metadata_empty_query_is_422(client):
+    assert client.post("/internal/songs/metadata", json={"query": ""}).status_code == 422
 
 
 def test_internal_songs_by_ids(client):

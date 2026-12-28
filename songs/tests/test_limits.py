@@ -14,6 +14,7 @@ import src.download
 from src.models import Song
 from src.urls import Source
 from tests.conftest import video_id, video_url
+from tests.helpers import request_song
 
 RealYDL = yt_dlp.YoutubeDL
 real_probe = src.download._probe_duration
@@ -23,13 +24,14 @@ needs_ffprobe = pytest.mark.skipif(shutil.which("ffprobe") is None, reason="ffpr
 
 
 def request(client, url=ABC):
-    return client.post("/internal/songs/from-url", json={"query": url})
+    return request_song(client, url)
 
 
-def assert_rejected(response, session, detail):
+def assert_rejected(response, session, detail, rows: int = 0):
+    """rows is 1 if the download found the problem, because the row of the metadata call stays."""
     assert response.status_code == 422
     assert response.json()["detail"] == detail
-    assert session.exec(select(Song)).all() == []
+    assert len(session.exec(select(Song)).all()) == rows
     assert list(src.download.SONGS_DIR.glob("*")) == []
 
 
@@ -93,13 +95,13 @@ def test_reused_song_above_the_limit_is_422_and_keeps_row(client, session):
 def test_unknown_duration_is_checked_on_the_file(client, session, ydl, monkeypatch, probed, detail):
     del ydl.infos[ABC]["duration"]
     monkeypatch.setattr(src.download, "_probe_duration", lambda path: probed)
-    assert_rejected(request(client), session, detail)
+    assert_rejected(request(client), session, detail, rows=1)
 
 
 def test_file_above_the_limit_is_422(client, session, monkeypatch):
     # the fake reports no progress, as some downloaders of yt-dlp
     monkeypatch.setattr(src.download, "MAX_FILE_BYTES", 100)
-    assert_rejected(request(client), session, src.download.TOO_LARGE)
+    assert_rejected(request(client), session, src.download.TOO_LARGE, rows=1)
 
 
 def wav(seconds: int) -> bytes:
@@ -165,14 +167,14 @@ def test_real_download(client, real_ydl, name):
 @pytest.mark.parametrize("name", ["known.wav", "unknown.wav"])
 def test_real_download_above_the_limit_is_422(client, session, real_ydl, monkeypatch, name):
     monkeypatch.setattr(src.download, "MAX_FILE_BYTES", 20_000)
-    assert_rejected(request(client, f"{real_ydl}/{name}"), session, src.download.TOO_LARGE)
+    assert_rejected(request(client, f"{real_ydl}/{name}"), session, src.download.TOO_LARGE, rows=1)
 
 
 def test_progress_hook_stops_during_the_download(client, session, real_ydl, monkeypatch):
     monkeypatch.setattr(src.download, "MAX_FILE_BYTES", 20_000)
     # with no check of the complete file, only the hook can refuse
     monkeypatch.setattr(src.download, "_check_file", lambda path, duration: None)
-    assert_rejected(request(client, f"{real_ydl}/unknown.wav"), session, src.download.TOO_LARGE)
+    assert_rejected(request(client, f"{real_ydl}/unknown.wav"), session, src.download.TOO_LARGE, rows=1)
 
 
 def test_real_download_checks_the_metadata_again(client, session, real_ydl, monkeypatch):
@@ -182,4 +184,4 @@ def test_real_download_checks_the_metadata_again(client, session, real_ydl, monk
         src.download._check_limits(info | {"duration": 1801})
 
     monkeypatch.setattr(src.download, "_match_filter", too_long)
-    assert_rejected(request(client, f"{real_ydl}/known.wav"), session, src.download.TOO_LONG)
+    assert_rejected(request(client, f"{real_ydl}/known.wav"), session, src.download.TOO_LONG, rows=1)
