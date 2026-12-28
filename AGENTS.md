@@ -21,7 +21,10 @@
 - `caddy` is the only gateway: the frontend talks to `/api/auth`, `/api/song`, `/api/room`. Services call each other directly (e.g. `http://songs:8000`), never through `caddy`
 - a service never reads the postgres of another service. It keeps ids and asks the other service over HTTP (`/internal/...` routes, which `caddy` does not route)
 - there is one `postgres` container per service (`postgres-auth`, `postgres-songs`, `postgres-queues`), each with its own volume. `adminer` can open all three
-  - schema changes use `alembic` migrations (`<service>/src/migrations/versions`), run by `migrate()` at service start. After a model change, run `uv run alembic revision --autogenerate -m "<name>" --rev-id <next number>` in the service dir against a migrated database, then review the file (the file must not import runtime model code, and `uv run pytest` must pass `test_migrations_match_models`)
+  - schema changes use `alembic` migrations (`<service>/src/migrations/versions`), run by `migrate()` at service start. After a model change, add a migration with the commands in `README.md` ("Add a migration"): `uv run alembic revision --autogenerate -m "<name>" --rev-id <next number>`, with the numbers `0001`, `0002` and so on
+    - review the file. It must not import runtime model code. Write changes of check constraints and partial index conditions by hand, because autogenerate does not find them
+    - never change a migration that is on `main`. `<service>/tests/test_migrations.py` compares the migrated database with the models
+    - the unit tests run on the migrated schema, and each test starts with empty tables. A test that changes the schema must use the `empty_engine` fixture
 - qr code system to join a room/queue
 
 # Frontend
