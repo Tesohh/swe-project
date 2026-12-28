@@ -214,6 +214,14 @@ def test_move_past_end_goes_to_last_place(host, guest):
     assert [e["position"] for e in queue["order"]] == [0, 1, 2]
 
 
+def test_move_playing_entry_is_409(host, guest):
+    room_id, ids = queued_room(host, guest, [1, 2, 3])
+    host.client.put(f"/api/room/{room_id}/queue/next")
+    response = host.client.put(f"/api/room/{room_id}/queue/move/{ids[0]}", json={"position": 2})
+    assert response.status_code == 409
+    assert order_ids(host.queue(room_id))[0] == ids[0]
+
+
 def test_next_after_move_in_front_of_playing(host, guest):
     room_id, ids = queued_room(host, guest, [1, 2, 3])
     host.client.put(f"/api/room/{room_id}/queue/next")

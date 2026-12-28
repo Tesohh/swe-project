@@ -490,9 +490,9 @@ def test_move_in_front_of_playing_then_next(client, room, started):
     check_invariants(room)
 
 
-def test_move_playing_entry_down_then_next(client, room, started):
+def test_move_playing_entry_is_409_then_next(client, room, started):
     a, b, _ = started
-    assert host_put(client, f"/room/{room}/queue/move/{a}", json={"position": 2}).status_code == 200
+    assert host_put(client, f"/room/{room}/queue/move/{a}", json={"position": 2}).status_code == 409
     assert host_put(client, f"/room/{room}/queue/next").status_code == 200
     rows = by_id(room)
     assert rows[a].state == "played"

@@ -6,6 +6,7 @@ The tagger is slow and may be down. A failure never blocks a download: the song 
 import asyncio
 import logging
 import math
+import time
 from pathlib import Path
 
 import httpx
@@ -19,6 +20,15 @@ log = logging.getLogger(__name__)
 TAGGER_TIMEOUT_SECONDS = 120.0
 MIN_P_MUSIC = 0.5  # below this the audio is not music
 TOP_K = 3  # genres and moods kept per song
+RETRY_AFTER_SECONDS = 600.0  # a song whose tagging failed is not tagged again before this
+
+_failed_at: dict[int, float] = {}  # song id -> monotonic time of the last failed tagging
+
+
+def retry_due(song_id: int | None) -> bool:
+    """True when song_id has no recent failed tagging."""
+    failed_at = _failed_at.get(song_id) if song_id is not None else None
+    return failed_at is None or time.monotonic() - failed_at >= RETRY_AFTER_SECONDS
 
 
 async def tag_song(session: Session, song: Song, path: Path, media_type: str) -> None:
@@ -51,8 +61,16 @@ async def tag_song(session: Session, song: Song, path: Path, media_type: str) ->
             raise ValueError("tagger result has a value that is not finite")
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, OSError) as err:
         log.warning("could not tag song %s: %s", song.id, err)
+        if song.id is not None:
+            _failed_at[song.id] = time.monotonic()
         return
 
+    if song.id is not None:
+        _failed_at.pop(song.id, None)
+    session.refresh(song)
+    if song.tagger_result_id is not None:
+        # a parallel request tagged the song first
+        return
     song.tagger_result = tagger_result
     session.add(song)
     session.commit()

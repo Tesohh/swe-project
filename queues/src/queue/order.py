@@ -181,8 +181,7 @@ def move(session: Session, room_id: int, item_id: int, position: int) -> QueueIt
 
         current = current_entry(session, room_id)
         if current is not None and current.id == entry_id:
-            # the entry that plays keeps slot 0
-            return entry
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Entry {item_id} plays, it keeps the first slot")
 
         first_slot = 1 if current is not None else 0
         index = max(first_slot, min(position, len(ids) - 1))
