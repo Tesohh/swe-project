@@ -11,12 +11,13 @@ from pathlib import Path
 import yt_dlp
 from fastapi import HTTPException, status
 from fastapi.concurrency import run_in_threadpool
-from sqlmodel import select
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, col, delete, select
 
 import src.db
 from src.models import Song
 from src.tagger import retry_due, tag_song
-from src.urls import checked_url, is_youtube
+from src.urls import Source, checked_url, confirmed_source, is_youtube, source_of
 from src.ytdlp import error_text, is_bot_check, open_ydl
 
 SONGS_DIR = Path("./songs")
@@ -41,6 +42,7 @@ _locks_guard = threading.Lock()
 MAX_DURATION_SECONDS = 30 * 60
 MAX_FILE_BYTES = 200 * 1000 * 1000
 PROBE_TIMEOUT_SECONDS = 30
+MAX_TURNS = 5
 
 TOO_LONG = f"The song is too long. The maximum is {MAX_DURATION_SECONDS // 60} minutes"
 TOO_LARGE = f"The song file is too large. The maximum is {MAX_FILE_BYTES // 1_000_000} MB"
@@ -89,6 +91,10 @@ def song_or_404(session: src.db.SessionDep, song_id: int) -> Song:
 
 class _DownloadFailed(Exception):
     """yt-dlp did not write the file for a song."""
+
+
+class _SongGone(Exception):
+    """The row was deleted, because its first download failed."""
 
 
 def _song_lock(song_id: int) -> threading.Lock:
@@ -157,11 +163,10 @@ def _check_file(path: Path, duration: float | None) -> None:
             raise _rejected(TOO_LONG)
 
 
-def _download_to(url: str, song_id: int | None, duration: float | None = None) -> Path:
-    """Writes the audio of url to songs/<song_id> and returns the file it wrote. A failed download leaves no file."""
-    if song_id is None:
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Song has no id")
-
+def _download_to(url: str, song_id: int, duration: float | None = None) -> Path:
+    """Writes the audio of url to songs/<song_id> and returns the file it wrote. A failed download leaves no file.
+    Callers hold the song lock.
+    """
     SONGS_DIR.mkdir(parents=True, exist_ok=True)
     opts = {
         **_opts_for(url),
@@ -170,42 +175,64 @@ def _download_to(url: str, song_id: int | None, duration: float | None = None) -
         "progress_hooks": [_progress_hook],
     }
 
+    try:
+        with open_ydl(opts) as ydl:
+            ydl.download([url])
+        path = song_file(song_id)
+        if path is None:
+            raise _DownloadFailed("Download produced no file")
+        _check_file(path, duration)
+    except yt_dlp.utils.DownloadError as err:
+        _remove_files(song_id)
+        raise _DownloadFailed(error_text(err)) from err
+    except Exception:
+        _remove_files(song_id)
+        raise
+    return path
+
+
+def _locked_file(session: Session, song: Song, *, new: bool = False) -> Path:
+    """Audio file of song, downloaded when it is missing on disk. Waits for a parallel download of the same song.
+
+    With new, a failed download also deletes the row. This runs in the lock, so a request that waits
+    finds either the file or no row (_SongGone).
+    """
+    song_id, url, duration = song.id, song.source_url, song.duration
+    if song_id is None:
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Song has no id")
+    # gives the connection back to the pool, because the wait and the download can be long
+    session.commit()
+
     with _song_lock(song_id):
-        # another request may have written the file while this one waited for the lock
         path = song_file(song_id)
         if path is not None:
             return path
 
+        exists = session.exec(select(Song.id).where(Song.id == song_id)).first() is not None
+        session.commit()
+        if not exists:
+            raise _SongGone
+        if url is None:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Song {song_id} has no source url to re-download")
         try:
-            with open_ydl(opts) as ydl:
-                ydl.download([url])
-            path = song_file(song_id)
-            if path is None:
-                raise _DownloadFailed("Download produced no file")
-            _check_file(path, duration)
-        except yt_dlp.utils.DownloadError as err:
-            _remove_files(song_id)
-            raise _DownloadFailed(error_text(err)) from err
-        except Exception:
-            _remove_files(song_id)
-            raise
-        return path
+            # the row can be older than the url check
+            return _download_to(checked_url(url), song_id, duration)
+        except Exception as err:
+            if new:
+                session.exec(delete(Song).where(col(Song.id) == song_id))
+                session.commit()
+            if not isinstance(err, _DownloadFailed):
+                raise
+            action = "Download" if new else f"Re-download of song {song_id}"
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{action} failed: {err}") from err
 
 
-def ensure_file(song: Song) -> Path:
+def ensure_file(session: Session, song: Song) -> Path:
     """Audio file of a song, re-downloaded from source_url when it is missing on disk."""
-    path = song_file(song.id)
-    if path is not None:
-        return path
-
-    if song.source_url is None:
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Song {song.id} has no source url to re-download")
-
     try:
-        # the row can be older than the url check
-        return _download_to(checked_url(song.source_url), song.id, song.duration)
-    except _DownloadFailed as err:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Re-download of song {song.id} failed: {err}") from err
+        return _locked_file(session, song)
+    except _SongGone as err:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "The song does not exist") from err
 
 
 def _extract_info(url: str) -> dict:
@@ -233,45 +260,76 @@ SEARCH_OPTS = {
 }
 
 
-def _download_song(session: src.db.SessionDep, query: str) -> tuple[Song, Path | None]:
-    """Blocking part of download_song. The path is set only for a song that still needs tags."""
-    SONGS_DIR.mkdir(parents=True, exist_ok=True)
+def find_song(session: Session, source: Source) -> Song | None:
+    """Row of the song with this source, or None if it is new."""
+    if source.source_id is None:
+        return None
+    return session.exec(select(Song).where(Song.source == source.source, Song.source_id == source.source_id)).first()
 
-    url = checked_url(query)
-    existing = session.exec(select(Song).where(Song.source_url == url)).first()
-    if existing is not None:
-        # the row can be older than the limits
-        _check_limits({"duration": existing.duration})
-        ensure_file(existing)
-        # a song whose tagging failed before is tagged again, after RETRY_AFTER_SECONDS
-        retag = existing.tagger_result_id is None and retry_due(existing.id)
-        return existing, song_file(existing.id) if retag else None
 
-    info = _extract_info(url)
-
+def _save_song(session: Session, source: Source, info: dict, query: str) -> Song | None:
+    """New row for the song, or None if a parallel request saved it first."""
     song = Song(
         title=info["title"],
         artist=info.get("artist") or info.get("uploader"),
         uploader=info.get("uploader"),
         duration=info.get("duration"),
-        source_id=info.get("id"),
+        source=source.source,
+        source_id=source.source_id,
         found_by=query,
-        source_url=url,
+        source_url=source.url,
     )
     session.add(song)
-    session.commit()
-    session.refresh(song)
-
     try:
-        path = _download_to(url, song.id, info.get("duration"))
-    except Exception as err:
-        session.delete(song)
         session.commit()
-        if not isinstance(err, _DownloadFailed):
-            raise
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Download failed: {err}") from err
+    except IntegrityError:
+        session.rollback()
+        return None
+    return song
 
-    return song, path
+
+def _read_metadata(source: Source) -> tuple[Source, dict]:
+    """Metadata of a song, and its source with the confirmed video id."""
+    info = _extract_info(source.url)
+    confirmed = confirmed_source(source, info)
+    if confirmed is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Cannot read song from {source.url}: no video id found")
+    return confirmed, info
+
+
+def _download_song(session: Session, query: str) -> tuple[Song, Path | None]:
+    """Blocking part of download_song. The path is set only for a song that still needs tags."""
+    SONGS_DIR.mkdir(parents=True, exist_ok=True)
+
+    source = source_of(query)
+    info = None
+    # one more turn each time that a parallel request saves or deletes the row first
+    for _ in range(MAX_TURNS):
+        song = find_song(session, source)
+        if song is None and info is None:
+            session.commit()  # gives the connection back during the network call
+            source, info = _read_metadata(source)
+            song = find_song(session, source)
+
+        new = song is None
+        if song is None:
+            song = _save_song(session, source, info or {}, query)
+            if song is None:
+                continue
+        else:
+            # the row can be older than the limits
+            _check_limits({"duration": song.duration})
+
+        try:
+            path = _locked_file(session, song, new=new)
+        except _SongGone:
+            continue
+        if new:
+            return song, path
+        # a song whose tagging failed before is tagged again, after RETRY_AFTER_SECONDS
+        return song, path if song.tagger_result_id is None and retry_due(song.id) else None
+
+    raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Download failed: other requests for this song failed")
 
 
 async def download_song(session: src.db.SessionDep, query: str) -> Song:

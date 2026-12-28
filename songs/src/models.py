@@ -1,5 +1,5 @@
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Column
+from sqlalchemy import Column, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Relationship, SQLModel
 
@@ -24,6 +24,8 @@ class TaggerResult(SQLModel, table=True):
 
 class Song(SQLModel, table=True):
     __tablename__ = "songs"
+    # one row per song, for all url forms of it
+    __table_args__ = (UniqueConstraint("source", "source_id", name="uq_song_source"),)
 
     id: int | None = Field(default=None, primary_key=True)
 
@@ -32,8 +34,9 @@ class Song(SQLModel, table=True):
 
     found_by: str = Field(nullable=False)  # how was this song found? eg. "despacito" or "https://www.youtube.com/watch?v=6UU5Fzz661k"
 
-    source_url: str | None = Field(default=None, index=True, unique=True)  # url yt-dlp downloaded the song from
-    source_id: str | None = None  # yt-dlp video id (eg. "6UU5Fzz661k")
+    source_url: str | None = Field(default=None, index=True, unique=True)  # url yt-dlp downloaded the song from, in the standard form
+    source: str | None = None  # "youtube", or "url" for another host
+    source_id: str | None = None  # video id (eg. "6UU5Fzz661k"). For the source "url", the url
     uploader: str | None = None  # channel/artist name reported by yt-dlp
     duration: int | None = None  # seconds of the audio
 

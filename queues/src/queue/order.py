@@ -90,29 +90,31 @@ def _renumber(session: Session, room_id: int, ids: list[int]) -> None:
             session.add(entry)
 
 
-def request_entry(session: Session, room: Room, song_id: int, guest_id: str) -> QueueItem:
-    """Returns the entry for song_id in room, creating it as a requested entry when it is new."""
+def request_entry(session: Session, room_id: int, song_id: int, guest_id: str) -> QueueItem:
+    """Returns the entry for song_id in room_id with an upvote of guest_id. A new song gets a requested entry.
+    409 if the song is banned.
+    """
     with _transaction(session):
-        room_id = required_id(room.id, "room")
+        _lock_room(session, room_id)
+        room_or_404(session, room_id)  # the host can delete the room during the download
+        refuse_banned(session, room_id, song_id)
         entry = session.exec(select(QueueItem).where(QueueItem.room_id == room_id, QueueItem.song_id == song_id)).first()
-        if entry is not None:
-            if entry.state == "played":
-                # the song plays again, so it returns to the order at the end
-                entry.state = "queued"
-                session.add(entry)
-                _renumber(session, room_id, ordered_ids(session, room_id))
-                session.flush()
-                session.refresh(entry)
-            return entry
-
-        entry = QueueItem(
-            room_id=room_id,
-            song_id=song_id,
-            state="requested",
-            position=None,
-            added_by=guest_id,
-        )
-        session.add(entry)
+        if entry is None:
+            entry = QueueItem(
+                room_id=room_id,
+                song_id=song_id,
+                state="requested",
+                position=None,
+                added_by=guest_id,
+            )
+            session.add(entry)
+        elif entry.state == "played":
+            # the song plays again, so it returns to the order at the end
+            entry.state = "queued"
+            session.add(entry)
+            _renumber(session, room_id, ordered_ids(session, room_id))
+        session.flush()
+        _write_vote(session, required_id(entry.id, "queue entry"), guest_id, 1)
         session.flush()
         session.refresh(entry)
         return entry
@@ -121,6 +123,12 @@ def request_entry(session: Session, room: Room, song_id: int, guest_id: str) -> 
 def banned(session: Session, room_id: int, song_id: int) -> bool:
     """True when song_id is banned in room_id."""
     return session.exec(select(RoomBan).where(RoomBan.room_id == room_id, RoomBan.song_id == song_id)).first() is not None
+
+
+def refuse_banned(session: Session, room_id: int, song_id: int) -> None:
+    """409 if song_id is banned in room_id."""
+    if banned(session, room_id, song_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Song is banned in this room")
 
 
 def ban(session: Session, room_id: int, song_id: int) -> None:
@@ -312,22 +320,27 @@ def remove_entry(session: Session, room_id: int, item_id: int) -> None:
         _renumber(session, room_id, ordered_ids(session, room_id))
 
 
+def _write_vote(session: Session, entry_id: int, guest_id: str, weight: int) -> Vote:
+    """Adds or changes the vote of guest_id on entry_id. Callers hold the room lock."""
+    vote = session.exec(select(Vote).where(Vote.queue_item_id == entry_id, Vote.guest_id == guest_id)).first()
+    if vote is None:
+        vote = Vote(queue_item_id=entry_id, guest_id=guest_id, weight=weight)
+    else:
+        vote.weight = weight
+    session.add(vote)
+    return vote
+
+
 def set_vote(session: Session, room_id: int, item_id: int, guest_id: str, weight: int) -> Vote:
     """Stores weight as the vote of guest_id on entry item_id. Callers pass 1 or -1 only."""
     with _transaction(session):
         _lock_room(session, room_id)
         entry = entry_or_404(session, room_id, item_id)
         entry_id = required_id(entry.id, "queue entry")
-        existing = session.exec(select(Vote).where(Vote.queue_item_id == entry_id, Vote.guest_id == guest_id)).first()
-        if existing is None:
-            existing = Vote(queue_item_id=entry_id, guest_id=guest_id, weight=weight)
-            session.add(existing)
-        else:
-            existing.weight = weight
-            session.add(existing)
+        vote = _write_vote(session, entry_id, guest_id, weight)
         session.flush()
-        session.refresh(existing)
-        return existing
+        session.refresh(vote)
+        return vote
 
 
 def clear_vote(session: Session, room_id: int, item_id: int, guest_id: str) -> None:

@@ -32,6 +32,13 @@ def test_songs_5xx_is_502(client, room, services):
     assert request_song(client, room, 1).status_code == 502
 
 
+def test_lookup_error_is_passed_on_with_no_download(client, room, services):
+    services["lookup"].respond(422, json={"detail": "Only YouTube urls are accepted"})
+    response = request_song(client, room, 1)
+    assert (response.status_code, response.json()["detail"]) == (422, "Only YouTube urls are accepted")
+    assert services["from_url"].call_count == 0
+
+
 def test_songs_down_is_502(client, room, services):
     services["from_url"].mock(side_effect=httpx.ConnectError("down"))
     assert request_song(client, room, 1).status_code == 502

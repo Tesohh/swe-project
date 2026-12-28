@@ -139,15 +139,25 @@ def fake_song(song_id: int) -> dict:
 
 @pytest.fixture
 def services():
-    """Mocks songs. A request for song_url(n) gives song n."""
+    """Mocks songs. A request for song_url(n) gives song n. The lookup knows a song after its first download."""
     import json
 
     import httpx
     import respx
 
+    known: set[int] = set()
+
+    def song_id_of(query: str) -> int:
+        return int(query.rsplit("=", 1)[1])
+
     def from_url(request: httpx.Request) -> httpx.Response:
-        query = json.loads(request.content)["query"]
-        return httpx.Response(200, json={"song": fake_song(int(query.rsplit("=", 1)[1]))})
+        song_id = song_id_of(json.loads(request.content)["query"])
+        known.add(song_id)
+        return httpx.Response(200, json={"song": fake_song(song_id)})
+
+    def lookup(request: httpx.Request) -> httpx.Response:
+        song_id = song_id_of(request.url.params["query"])
+        return httpx.Response(200, json={"song_id": song_id if song_id in known else None})
 
     def by_ids(request: httpx.Request) -> httpx.Response:
         ids = [int(i) for i in request.url.params.get_list("ids")]
@@ -155,6 +165,7 @@ def services():
 
     with respx.mock(assert_all_called=False) as router:
         router.post(f"{SONGS}/internal/songs/from-url", name="from_url").mock(side_effect=from_url)
+        router.get(f"{SONGS}/internal/songs/lookup", name="lookup").mock(side_effect=lookup)
         router.get(f"{SONGS}/internal/songs", name="by_ids").mock(side_effect=by_ids)
         yield router
 

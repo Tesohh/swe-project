@@ -117,8 +117,14 @@ from typing import ClassVar
 TAGGER = "http://inference:8000/analyze"
 
 
-def video_url(video_id: str) -> str:
-    return f"https://www.youtube.com/watch?v={video_id}"
+def video_id(name: str) -> str:
+    """Id with 11 characters, as YouTube has."""
+    return name.ljust(11, "_")
+
+
+def video_url(name: str) -> str:
+    """Standard url of the video."""
+    return f"https://www.youtube.com/watch?v={video_id(name)}"
 
 
 class FakeYDL:
@@ -182,7 +188,7 @@ def ydl(monkeypatch, tmp_path):
     import src.download
 
     monkeypatch.setattr(src.download, "SONGS_DIR", tmp_path / "songs")
-    FakeYDL.infos = {video_url("abc"): {"id": "abc", "title": "Song ABC", "uploader": "Chan", "duration": 200}}
+    FakeYDL.infos = {video_url("abc"): {"id": video_id("abc"), "title": "Song ABC", "uploader": "Chan", "duration": 200}}
     FakeYDL.fail_download = set()
     FakeYDL.write_nothing = set()
     FakeYDL.extract_calls = []

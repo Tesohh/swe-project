@@ -3,7 +3,7 @@
 from typing import Literal
 
 from common.schemas import errors
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
@@ -13,10 +13,10 @@ from src.events import events
 from src.guest import GuestDep
 from src.models import RoomBan
 from src.queue.order import (
-    banned,
     clear_vote,
     history_of,
     order_of,
+    refuse_banned,
     request_entry,
     required_id,
     room_or_404,
@@ -24,7 +24,7 @@ from src.queue.order import (
 )
 from src.queue.payload import build_entries, pending_of, single_payload
 from src.schemas import EntryResponse, QueueView
-from src.songs import song_from_url
+from src.songs import known_song_id, song_from_url
 
 router = APIRouter(prefix="/room")
 
@@ -63,17 +63,18 @@ async def request_song(
     body: RequestBody,
 ) -> EntryResponse:
     """Adds a requested entry for the song that query names, voted up by guest_id."""
-    room = room_or_404(session, room_id)
+    room_or_404(session, room_id)
+    session.commit()  # gives the connection back to the pool, because the calls to songs can be long
+    known_id = await known_song_id(body.query)
+    if known_id is not None:
+        # before the download. request_entry checks again, because the host can ban the song during the download
+        refuse_banned(session, room_id, known_id)
+        session.commit()
     song = await song_from_url(body.query)  # the songs service downloads the song if it is new
     song_id = required_id(song["id"], "song")
 
-    if banned(session, room_id, song_id):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Song is banned in this room")
-
     # the audio model gate goes here: a song whose quality is not good never reaches the queue
-    entry = request_entry(session, room, song_id, guest_id)
-    entry_id = required_id(entry.id, "queue entry")
-    set_vote(session, room_id, entry_id, guest_id, 1)
+    entry_id = required_id(request_entry(session, room_id, song_id, guest_id).id, "queue entry")
 
     events.publish(room_id, {"topic": "queue", "type": "requested", "entry_id": entry_id})
     return EntryResponse(entry=await single_payload(session, room_id, entry_id, guest_id))
