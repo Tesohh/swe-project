@@ -1,7 +1,7 @@
 import pytest
 
 import src.download
-from src.download import _download_to, _remove_partials, _song_lock, song_file
+from src.download import _download_to, _remove_files, _song_lock, song_file
 
 
 @pytest.fixture
@@ -41,11 +41,11 @@ def test_song_file_prefers_complete_over_partial(songs_dir):
     assert song_file(1) == songs_dir / "1.mp3"
 
 
-def test_remove_partials_keeps_complete_file_and_other_ids(songs_dir):
-    for name in ["1.mp3", "1.mp3.part", "1.webm.ytdl", "2.mp3.part", "11.frag"]:
+def test_remove_files_keeps_other_ids(songs_dir):
+    for name in ["1.mp3", "1.mp3.part", "1.webm.part-Frag3", "2.mp3", "2.mp3.part", "11.frag"]:
         (songs_dir / name).write_bytes(b"x")
-    _remove_partials(1)
-    assert sorted(path.name for path in songs_dir.iterdir()) == ["1.mp3", "11.frag", "2.mp3.part"]
+    _remove_files(1)
+    assert sorted(path.name for path in songs_dir.iterdir()) == ["11.frag", "2.mp3", "2.mp3.part"]
 
 
 def test_song_lock_is_per_id():

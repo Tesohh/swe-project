@@ -165,6 +165,8 @@ def ydl(monkeypatch, tmp_path):
     FakeYDL.search_error = None
     FakeYDL.ext = "mp3"
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    # the fake file is not real audio
+    monkeypatch.setattr(src.download, "_probe_duration", lambda path: 200.0)
     return FakeYDL
 
 
