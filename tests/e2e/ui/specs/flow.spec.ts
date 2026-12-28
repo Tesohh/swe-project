@@ -7,6 +7,7 @@ const HIGHLIGHT = /(^|\s)bg-primary(\s|$)/
 interface Entry {
 	id: number
 	song_id: number
+	state: string
 	song: { title: string }
 }
 
@@ -16,12 +17,26 @@ async function hostCall(page: Page, method: string, path: string) {
 	expect(response.ok(), `${method} ${path}: ${await response.text()}`).toBe(true)
 }
 
+// the entry of a song, after its download
 async function queueEntry(page: Page, roomId: string, title: string): Promise<Entry> {
-	const response = await page.request.get(`/api/room/${roomId}/queue`)
-	const queue = await response.json()
-	const entry = [...queue.order, ...queue.pending].find((e: Entry) => e.song.title === title)
-	expect(entry, `no entry ${title} in room ${roomId}`).toBeDefined()
-	return entry
+	let entry: Entry | undefined
+	await expect(async () => {
+		const response = await page.request.get(`/api/room/${roomId}/queue`)
+		const queue = await response.json()
+		entry = [...queue.order, ...queue.pending].find((e: Entry) => e.song.title === title)
+		expect(entry, `no entry ${title} in room ${roomId}`).toBeDefined()
+		expect(entry!.state).not.toBe("downloading")
+	}).toPass({ timeout: 30_000 })
+	return entry!
+}
+
+// inference does not run, so the host must accept each song. The page has no control for that after the download
+async function acceptSong(page: Page, roomId: string, n: number) {
+	const entry = await queueEntry(page, roomId, `tone-${n}`)
+	if (entry.state !== "requested") return
+	const response = await page.request.put(`/api/room/${roomId}/queue/temp_accept/${entry.id}`)
+	// 409: the page accepted the song first
+	expect([200, 409]).toContain(response.status())
 }
 
 // a host room with tone-n songs already in the order
@@ -30,6 +45,7 @@ async function hostRoom(page: Page, songs: number[]): Promise<string> {
 	const roomId = await createRoom(page, unique("room"))
 	for (const n of songs) {
 		await addSong(page, n)
+		await acceptSong(page, roomId, n)
 		await expect(page.getByTestId("entry").filter({ hasText: `tone-${n}` })).toBeVisible()
 	}
 	return roomId
@@ -47,8 +63,7 @@ test("host registers, creates a room and adds a song", async ({ page }) => {
 	await expect(page.locator('img[src^="data:image"]')).toBeVisible()
 
 	await addSong(page, 1)
-
-	// the host accepts at once, so the song goes in the order
+	await acceptSong(page, roomId, 1)
 	const entry = page.getByTestId("entry").filter({ hasText: "tone-1" })
 	await expect(entry.getByRole("link", { name: "tone-1" })).toBeVisible()
 	await expect(entry.locator("audio")).toHaveAttribute("src", /\/api\/song\/stream\/\d+$/)

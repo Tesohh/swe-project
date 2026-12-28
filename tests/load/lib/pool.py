@@ -28,7 +28,9 @@ def setup() -> None:
         room = PoolRoom(id=host.create_room(), host=host)
         for url in config.SONG_URLS[: config.POOL_QUEUE_SIZE]:
             entry = host.request_song(room.id, url).json()["entry"]
-            host.accept(room.id, entry["id"])
+            state = host.add_to_order(room.id, entry["id"])
+            if state not in ("requested", "queued"):
+                raise RuntimeError(f"{url} did not enter the queue: {state}")
             room.entry_ids.append(entry["id"])
             room.song_ids.append(entry["song_id"])
         rooms.append(room)

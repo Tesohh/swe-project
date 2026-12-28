@@ -93,7 +93,7 @@ class Host(LoadUser):
         base = f"/api/room/{room_id}/queue"
         entries = [api.request_song(room_id, url).json()["entry"] for url in config.SONG_URLS[:3]]
         for entry in entries:
-            api.accept(room_id, entry["id"])
+            api.add_to_order(room_id, entry["id"])
 
         api.call("GET", base, name="/api/room/[id]/queue")
         api.call("PUT", f"{base}/next", name="/api/room/[id]/queue/next", ok=(200, 409))

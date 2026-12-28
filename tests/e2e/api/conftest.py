@@ -22,8 +22,9 @@ GUEST_COOKIE = "guest-session"
 ROOM_ACCESS_PREFIX = "room-access-"
 PASSWORD = "e2e-password"
 STARTUP_SECONDS = 180
-# a song request downloads the file, so it can take long
+# a song request reads the metadata of the song, so it can take long
 TIMEOUT = httpx.Timeout(60.0, connect=5.0)
+DOWNLOAD_SECONDS = 60
 
 
 def media_url(n: int) -> str:
@@ -82,9 +83,21 @@ class Client:
         return self.client.post(f"/api/room/{room_id}/queue/request", json={"query": media_url(n)})
 
     def request_ok(self, room_id: int, n: int) -> dict:
+        """Requests a song and waits for the end of its download. inference does not run, so a new entry is then requested."""
         response = self.request(room_id, n)
         assert response.status_code == 201, response.text
-        return response.json()["entry"]
+        return self.wait_downloaded(room_id, response.json()["entry"]["id"])
+
+    def wait_downloaded(self, room_id: int, entry_id: int) -> dict:
+        """The entry, when it is not downloading. A rejected entry shows only if this caller requested it."""
+        deadline = time.monotonic() + DOWNLOAD_SECONDS
+        while time.monotonic() < deadline:
+            queue = self.queue(room_id)
+            entry = next(e for e in queue["order"] + queue["pending"] + queue["rejected"] if e["id"] == entry_id)
+            if entry["state"] != "downloading":
+                return entry
+            time.sleep(0.1)
+        raise AssertionError(f"entry {entry_id} still downloads after {DOWNLOAD_SECONDS}s")
 
     def vote(self, room_id: int, entry_id: int, direction: str = "up") -> httpx.Response:
         return self.client.put(f"/api/room/{room_id}/queue/vote/{entry_id}", params={"direction": direction})

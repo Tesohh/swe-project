@@ -28,12 +28,17 @@ def test_missing_room_sends_missing(listen):
     assert listen(999999999).wait_for("missing") == {"topic": "room", "type": "missing"}
 
 
-def test_requested_event(host, guest, listen):
+def test_request_events(host, guest, listen):
     room_id = host.create_room()
+    first = guest.request_ok(room_id, 2)["id"]
     listener = listen(room_id)
-    event = listener.wait_for("requested", lambda: guest.request(room_id, 1))
-    entry_id = host.queue(room_id)["pending"][0]["id"]
-    assert event == {"topic": "queue", "type": "requested", "entry_id": entry_id}
+    # each state change comes only one time, so a repeated vote first makes sure that the stream is open
+    listener.wait_for("voted", lambda: guest.vote(room_id, first))
+
+    entry_id = guest.request(room_id, 1).json()["entry"]["id"]
+    assert listener.wait_for("downloading") == {"topic": "queue", "type": "downloading", "entry_id": entry_id}
+    # no tagger result, so the host decides
+    assert listener.wait_for("requested") == {"topic": "queue", "type": "requested", "entry_id": entry_id}
 
 
 def test_toggle_sends_paused(host, guest, listen):

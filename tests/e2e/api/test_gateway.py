@@ -12,7 +12,8 @@ from conftest import anonymous
         ("GET", "/api/internal/songs?ids=1"),
         ("GET", "/api/unknown"),
         ("DELETE", "/api/internal/users/1"),
-        ("POST", "/api/internal/songs/from-url"),
+        ("POST", "/api/internal/songs/metadata"),
+        ("POST", "/api/internal/songs/1/download"),
     ],
 )
 def test_internal_routes_are_not_routed(method, path):
