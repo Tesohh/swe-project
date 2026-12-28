@@ -43,6 +43,7 @@ services:
             - ./auth/src:/srv/auth/src:z,ro
             - ./auth/pyproject.toml:/srv/auth/pyproject.toml:z,ro
             - ./auth/uv.lock:/srv/auth/uv.lock:z,ro
+            - ./auth/alembic.ini:/srv/auth/alembic.ini:z,ro
             - ./common/src:/srv/common/src:z,ro
         environment:
             - DATABASE_URL=postgresql://root:root@postgres-auth:5432/auth
@@ -65,6 +66,7 @@ services:
             - ./songs/src:/srv/songs/src:z,ro
             - ./songs/pyproject.toml:/srv/songs/pyproject.toml:z,ro
             - ./songs/uv.lock:/srv/songs/uv.lock:z,ro
+            - ./songs/alembic.ini:/srv/songs/alembic.ini:z,ro
             - ./common/src:/srv/common/src:z,ro
             - ./.data/songs:/srv/songs/songs:z
             # optional cookies.txt for yt-dlp, see README.md. The dir is mounted, so a missing file does not stop the start
@@ -91,6 +93,7 @@ services:
             - ./queues/src:/srv/queues/src:z,ro
             - ./queues/pyproject.toml:/srv/queues/pyproject.toml:z,ro
             - ./queues/uv.lock:/srv/queues/uv.lock:z,ro
+            - ./queues/alembic.ini:/srv/queues/alembic.ini:z,ro
             - ./common/src:/srv/common/src:z,ro
         environment:
             - DATABASE_URL=postgresql://root:root@postgres-queues:5432/queues

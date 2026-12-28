@@ -12,6 +12,7 @@ COPY common /srv/common
 COPY songs/pyproject.toml songs/uv.lock ./
 RUN uv sync --frozen --no-dev
 
+COPY songs/alembic.ini ./
 COPY songs/src ./src
 
 EXPOSE 8000
