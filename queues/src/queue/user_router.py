@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import select
 
 import src.db
+from src.access import NeedsRoomAccess
 from src.events import events
 from src.guest import GuestDep
 from src.models import RoomBan
@@ -36,7 +37,7 @@ class RequestBody(BaseModel):
     query: str = Field(min_length=1)  # url of the song, a search text comes later
 
 
-@router.get("/{room_id}/queue", responses=errors(404, 502))
+@router.get("/{room_id}/queue", dependencies=[NeedsRoomAccess], responses=errors(403, 404, 502))
 async def get_queue(session: src.db.SessionDep, guest_id: GuestDep, room_id: int) -> QueueView:
     """The play order, the requests that wait for the audio model, the history, and the banlist of room_id."""
     room_or_404(session, room_id)
@@ -49,7 +50,12 @@ async def get_queue(session: src.db.SessionDep, guest_id: GuestDep, room_id: int
     )
 
 
-@router.post("/{room_id}/queue/request", status_code=status.HTTP_201_CREATED, responses=errors(400, 404, 409, 422, 502))
+@router.post(
+    "/{room_id}/queue/request",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[NeedsRoomAccess],
+    responses=errors(400, 403, 404, 409, 422, 502),
+)
 async def request_song(
     session: src.db.SessionDep,
     guest_id: GuestDep,
@@ -73,7 +79,7 @@ async def request_song(
     return EntryResponse(entry=await single_payload(session, room_id, entry_id, guest_id))
 
 
-@router.put("/{room_id}/queue/vote/{item_id}", responses=errors(404, 502))
+@router.put("/{room_id}/queue/vote/{item_id}", dependencies=[NeedsRoomAccess], responses=errors(403, 404, 502))
 async def vote_entry(
     session: src.db.SessionDep,
     guest_id: GuestDep,
@@ -89,7 +95,7 @@ async def vote_entry(
     return EntryResponse(entry=await single_payload(session, room_id, item_id, guest_id))
 
 
-@router.delete("/{room_id}/queue/vote/{item_id}", responses=errors(404, 502))
+@router.delete("/{room_id}/queue/vote/{item_id}", dependencies=[NeedsRoomAccess], responses=errors(403, 404, 502))
 async def vote_clear(session: src.db.SessionDep, guest_id: GuestDep, room_id: int, item_id: int) -> EntryResponse:
     """Removes the vote of guest_id on entry item_id, so the entry scores 0."""
     room_or_404(session, room_id)

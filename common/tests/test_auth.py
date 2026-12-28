@@ -55,6 +55,40 @@ def test_password_hash_round_trip():
     assert not auth.verify_password("wrong", hashed)
 
 
+@pytest.mark.parametrize("password", ["x" * 5000, "a\0b"], ids=["too long", "nul"])
+def test_password_that_bcrypt_cannot_take_does_not_match(password):
+    assert auth.verify_password(password, auth.get_password_hash("hunter2")) is False
+
+
+def test_audience_token_round_trip():
+    token = auth.create_access_token({"aud": "room", "n": 1})
+    claims = auth.claims_for_audience(token, "room")
+    assert claims is not None
+    assert claims["n"] == 1
+    assert auth.claims_for_audience(token, "other") is None
+
+
+def test_audience_token_is_not_an_auth_token():
+    token = auth.create_access_token({"aud": "room", "sub": "1"})
+    assert _status(auth.user_id_from_token, token) == 401
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "",
+        "not-a-jwt",
+        jwt.encode({"sub": "1", "exp": 9999999999}, "test-secret"),
+        jwt.encode({"aud": "room"}, "test-secret"),
+        jwt.encode({"aud": "room", "exp": 1}, "test-secret"),
+        jwt.encode({"aud": "room", "exp": 9999999999}, "other-secret"),
+    ],
+    ids=["empty", "garbage", "auth token", "no expiry", "expired", "wrong secret"],
+)
+def test_bad_audience_token_gives_none(token):
+    assert auth.claims_for_audience(token, "room") is None
+
+
 @pytest.fixture
 def client() -> TestClient:
     app = FastAPI()

@@ -5,9 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 import src.room.router
+from src.access import RoomAccess
 from src.events import Broadcaster, events
 from src.room.router import stream_room_events
 from tests.helpers import create_room, host_put
+
+OPEN = RoomAccess(is_host=False, password_hash=None)
 
 
 def test_publish_from_other_thread_reaches_subscriber():
@@ -105,7 +108,7 @@ def test_sse_stream_yields_published_event(client, monkeypatch):
     room_id = create_room(client)
 
     async def run():
-        stream = stream_room_events(room_id)
+        stream = stream_room_events(room_id, OPEN)
         task = asyncio.create_task(anext(stream))
         while not events._subs.get(room_id):
             await asyncio.sleep(0.01)
@@ -130,7 +133,7 @@ def test_sse_stream_sends_ping_on_timeout(client, monkeypatch):
     monkeypatch.setattr(src.room.router, "asyncio", SimpleNamespace(wait_for=timeout))
 
     async def run():
-        stream = stream_room_events(room_id)
+        stream = stream_room_events(room_id, OPEN)
         sent = await anext(stream)
         await stream.aclose()
         return sent
@@ -145,7 +148,7 @@ def test_sse_stream_close_unsubscribes(client, monkeypatch):
     room_id = create_room(client)
 
     async def run() -> int:
-        stream = stream_room_events(room_id)
+        stream = stream_room_events(room_id, OPEN)
         task = asyncio.create_task(anext(stream))
         while not events._subs.get(room_id):
             await asyncio.sleep(0.01)
