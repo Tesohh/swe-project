@@ -1,4 +1,4 @@
-"""Database engine, session dependency and table setup."""
+"""Database engine, session dependency and migrations."""
 
 import logging
 import os
@@ -8,6 +8,7 @@ from typing import Annotated
 
 from alembic import command
 from alembic.config import Config
+from alembic.util import CommandError
 from fastapi import Depends
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, create_engine
@@ -41,6 +42,9 @@ def migrate(attempts: int = 30) -> None:
         try:
             command.upgrade(alembic_config(), "head")
             return
+        except CommandError as err:
+            log.critical("cannot migrate the database: %s", err)
+            raise
         except OperationalError:
             if attempt == attempts:
                 raise

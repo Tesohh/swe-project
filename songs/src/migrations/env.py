@@ -1,26 +1,34 @@
+"""Alembic environment, used by migrate() at service start and by the alembic command."""
+
 from alembic import context
+from alembic.util import CommandError
+from sqlalchemy import Connection, inspect, text
 from sqlmodel import SQLModel
 
 import src.db
 import src.models
 
-target_metadata = SQLModel.metadata
+# any fixed number: all migration runs on one database use the same lock
+LOCK_KEY = 19
 
 
-def run_migrations_offline() -> None:
-    context.configure(url=str(src.db.engine.url), target_metadata=target_metadata, literal_binds=True)
-    with context.begin_transaction():
-        context.run_migrations()
+def check_history(connection: Connection) -> None:
+    """Refuses a database that has tables but no migration history. create_all made it, before the migrations existed."""
+    tables = set(inspect(connection).get_table_names()) - {"alembic_version"}
+    if tables and not context.get_context().get_current_heads():
+        raise CommandError('The database has tables but no migration history. See "Reset an old database" in README.md')
 
 
-def run_migrations_online() -> None:
+def run_migrations() -> None:
+    """Runs all migrations in one transaction. A second process waits for the lock, then finds nothing to do."""
     with src.db.engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        context.configure(connection=connection, target_metadata=SQLModel.metadata)
         with context.begin_transaction():
+            connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_KEY})
+            check_history(connection)
             context.run_migrations()
 
 
 if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+    raise CommandError("The --sql option is not supported")
+run_migrations()
