@@ -1,9 +1,9 @@
 """Songs: real download with yt-dlp from the media container, and streaming through the gateway."""
 
-from conftest import anonymous, download, media_url
+from conftest import anonymous, media_url
 
 
-def test_download_stores_song():
+def test_download_stores_song(download):
     song = download(1)
     assert song["id"] is not None
     assert song["source_url"] == media_url(1)
@@ -14,11 +14,11 @@ def test_download_stores_song():
     assert not {"genre", "mood", "quality"} & song.keys()
 
 
-def test_same_url_reuses_song():
+def test_same_url_reuses_song(download):
     assert download(2)["id"] == download(2)["id"]
 
 
-def test_info():
+def test_info(download):
     song = download(1)
     with anonymous() as client:
         response = client.get(f"/api/song/info/{song['id']}")
@@ -31,7 +31,7 @@ def test_info_missing_is_404():
         assert client.get("/api/song/info/999999999").status_code == 404
 
 
-def test_stream_returns_audio():
+def test_stream_returns_audio(download):
     song = download(1)
     with anonymous() as client:
         response = client.get(f"/api/song/stream/{song['id']}")
@@ -45,22 +45,12 @@ def test_stream_returns_audio():
     assert len(partial.content) == 100
 
 
-def test_not_a_url_is_422():
-    with anonymous() as client:
-        assert client.post("/api/song/download", params={"url": "some song name"}).status_code == 422
-
-
-def test_missing_source_is_400():
-    with anonymous() as client:
-        assert client.post("/api/song/download", params={"url": "http://media/missing.mp3"}).status_code == 400
-
-
 def test_stream_missing_song_is_404():
     with anonymous() as client:
         assert client.get("/api/song/stream/999999999").status_code == 404
 
 
-def test_range_response_headers():
+def test_range_response_headers(download):
     song = download(1)
     with anonymous() as client:
         size = len(client.get(f"/api/song/stream/{song['id']}").content)
@@ -70,9 +60,9 @@ def test_range_response_headers():
     assert response.headers["accept-ranges"] == "bytes"
 
 
-def test_download_without_url_is_422():
+def test_public_download_route_does_not_exist():
     with anonymous() as client:
-        assert client.post("/api/song/download").status_code == 422
+        assert client.post("/api/song/download", params={"url": media_url(1)}).status_code == 404
 
 
 def test_song_in_queue_entry_equals_info(host, guest):

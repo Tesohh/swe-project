@@ -89,13 +89,6 @@ def song_payload(song: Song, path: Path | None) -> SongPayload:
     )
 
 
-@router.post("/download", responses=errors(400, 422, 502))
-async def download(url: str, session: src.db.SessionDep) -> SongResponse:
-    """Stores the song in the songs table and saves the file as songs/<song id>. url is the input the song was found by."""
-    song = await download_song(session, url)
-    return SongResponse(song=song_payload(song, song_file(song.id)))
-
-
 @router.get(
     "/stream/{song_id}",
     response_class=FileResponse,

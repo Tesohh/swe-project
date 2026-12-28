@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import download, media_url, order_ids, queued_room
+from conftest import media_url, order_ids, queued_room
 
 
 def test_request_shows_song_and_user(host, guest):
@@ -314,7 +314,7 @@ def test_paused_state_shows_in_queue(host, guest):
     assert [(e["id"], e["state"]) for e in queue["order"]] == [(ids[0], "paused"), (ids[1], "queued")]
 
 
-def test_ban_song_that_was_never_requested(host, guest):
+def test_ban_song_that_was_never_requested(host, guest, download):
     room_id = host.create_room()
     song_id = download(3)["id"]
     assert host.client.put(f"/api/room/{room_id}/queue/ban/{song_id}").status_code == 200

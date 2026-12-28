@@ -28,7 +28,7 @@ PAYLOAD_KEYS = {
 
 
 def download(client, url=ABC):
-    return client.post("/song/download", params={"url": url})
+    return client.post("/internal/songs/from-url", json={"query": url})
 
 
 def songs_on_disk() -> list[str]:
@@ -438,36 +438,13 @@ def test_search_skips_none_entries(client, ydl):
 # --- internal ---
 
 
-def test_internal_from_url(client):
-    response = client.post("/internal/songs/from-url", json={"query": ABC})
-    assert response.status_code == 200
-    assert set(response.json()["song"]) == PAYLOAD_KEYS
+def test_public_download_route_does_not_exist(client, ydl):
+    assert client.post("/song/download", params={"url": ABC}).status_code == 404
+    assert ydl.extract_calls == []
 
 
 def test_internal_from_url_empty_query_is_422(client):
     assert client.post("/internal/songs/from-url", json={"query": ""}).status_code == 422
-
-
-def test_internal_from_url_search_text_is_422(client):
-    assert client.post("/internal/songs/from-url", json={"query": "despacito"}).status_code == 422
-
-
-def test_internal_from_url_unreadable_url_is_400(client, session):
-    assert client.post("/internal/songs/from-url", json={"query": video_url("nope")}).status_code == 400
-    assert session.exec(select(Song)).all() == []
-
-
-def test_internal_from_url_download_failure_is_502(client, session, ydl):
-    ydl.fail_download.add(ABC)
-    assert client.post("/internal/songs/from-url", json={"query": ABC}).status_code == 502
-    assert session.exec(select(Song)).all() == []
-
-
-def test_internal_from_url_reuses_row(client, ydl):
-    first = download(client).json()["song"]["id"]
-    response = client.post("/internal/songs/from-url", json={"query": ABC})
-    assert response.json()["song"]["id"] == first
-    assert ydl.download_calls == [ABC]
 
 
 def test_internal_songs_by_ids(client):
