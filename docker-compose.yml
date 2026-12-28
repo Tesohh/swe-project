@@ -67,11 +67,14 @@ services:
             - ./songs/uv.lock:/srv/songs/uv.lock:z,ro
             - ./common/src:/srv/common/src:z,ro
             - ./.data/songs:/srv/songs/songs:z
+            # optional cookies.txt for yt-dlp, see README.md. The dir is mounted, so a missing file does not stop the start
+            - ./.data/cookies:/run/ytdlp-cookies:z,ro
         environment:
             - DATABASE_URL=postgresql://root:root@postgres-songs:5432/songs
             - DEPLOYMENT_ENV=development
             - JWT_SECRET_KEY=${JWT_SECRET_KEY:-KABASHISTYLE}
             - INFERENCE_TAGGER_BASE=http://inference:8000
+            - YTDLP_COOKIES_FILE=/run/ytdlp-cookies/cookies.txt
         expose:
             - "8000"
         networks:

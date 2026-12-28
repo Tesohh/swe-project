@@ -14,6 +14,7 @@ DB_NAME = "songs_test"
 os.environ["DATABASE_URL"] = make_url(TEST_DATABASE_URL).set(database=DB_NAME).render_as_string(hide_password=False)
 os.environ["JWT_SECRET_KEY"] = "test-secret"
 os.environ.pop("SONG_EXTRA_HOSTS", None)
+os.environ.pop("YTDLP_COOKIES_FILE", None)
 
 
 def _create_database() -> None:

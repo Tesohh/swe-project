@@ -12,6 +12,7 @@ from sqlmodel import col, select
 import src.db
 from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, song_file, song_or_404
 from src.models import Song, TaggerResult
+from src.ytdlp import error_text, open_ydl
 
 router = APIRouter(prefix="/song")
 
@@ -114,10 +115,10 @@ def song_info(song_id: int, session: src.db.SessionDep) -> SongResponse:
 def search(query: str) -> SearchResponse:
     """Searches the web for songs that match query. Returns up to 5 results, and nothing is downloaded."""
     try:
-        with yt_dlp.YoutubeDL(SEARCH_OPTS) as ydl:
+        with open_ydl(SEARCH_OPTS) as ydl:
             info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
     except yt_dlp.utils.DownloadError as err:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Search failed: {err}") from err
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Search failed: {error_text(err)}") from err
 
     results = []
     if info and "entries" in info:

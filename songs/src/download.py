@@ -17,6 +17,7 @@ import src.db
 from src.models import Song
 from src.tagger import retry_due, tag_song
 from src.urls import checked_url, is_youtube
+from src.ytdlp import error_text, is_bot_check, open_ydl
 
 SONGS_DIR = Path("./songs")
 PARTIAL_SUFFIXES = (".part", ".partial", ".frag", ".ytdl")
@@ -176,7 +177,7 @@ def _download_to(url: str, song_id: int | None, duration: float | None = None) -
             return path
 
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
+            with open_ydl(opts) as ydl:
                 ydl.download([url])
             path = song_file(song_id)
             if path is None:
@@ -184,7 +185,7 @@ def _download_to(url: str, song_id: int | None, duration: float | None = None) -
             _check_file(path, duration)
         except yt_dlp.utils.DownloadError as err:
             _remove_files(song_id)
-            raise _DownloadFailed(str(err)) from err
+            raise _DownloadFailed(error_text(err)) from err
         except Exception:
             _remove_files(song_id)
             raise
@@ -209,12 +210,13 @@ def ensure_file(song: Song) -> Path:
 
 def _extract_info(url: str) -> dict:
     try:
-        with yt_dlp.YoutubeDL(_opts_for(url)) as ydl:
+        with open_ydl(_opts_for(url)) as ydl:
             info = ydl.extract_info(url, download=False)
     except yt_dlp.utils.DownloadError as err:
         if PLANNED_STREAM.search(str(err)):
             raise _rejected(LIVE) from err
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Cannot read song from {url}: {err}") from err
+        text = error_text(err)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, text if is_bot_check(err) else f"Cannot read song from {url}: {text}") from err
 
     if info:
         _check_limits(info)
