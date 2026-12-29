@@ -41,6 +41,14 @@ def is_youtube(url: str) -> bool:
     return urlsplit(url).hostname in YOUTUBE_HOSTS
 
 
+def search_text(query: str) -> str:
+    """Query as text for a search, with single spaces and no control characters. 422 if it is blank."""
+    text = " ".join(CONTROL_CHARACTERS.sub(" ", query).split())
+    if not text:
+        raise _refused("Write the name of a song, or its url")
+    return text
+
+
 def search_terms(query: str) -> str | None:
     """Search terms in query, with single spaces, or None if query looks like a url. 422 if it is blank.
 
@@ -52,10 +60,7 @@ def search_terms(query: str) -> str | None:
     text = query.strip()
     if URL_PART.search(text) or HOST_WITH_PATH.fullmatch(text):
         return None
-    terms = " ".join(CONTROL_CHARACTERS.sub(" ", text).split())
-    if not terms:
-        raise _refused("Write the name of a song, or its url")
-    return terms
+    return search_text(text)
 
 
 def checked_url(query: str) -> str:

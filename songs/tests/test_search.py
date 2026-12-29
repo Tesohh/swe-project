@@ -1,5 +1,7 @@
 """A song request with search terms."""
 
+import socket
+
 import pytest
 import yt_dlp
 from common.schemas import MAX_QUERY_LENGTH
@@ -9,7 +11,7 @@ from yt_dlp.networking.exceptions import TransportError
 
 import src.db
 import src.download
-from src.download import NO_RESULT, REQUEST_SEARCH_OPTS
+from src.download import NO_RESULT, REQUEST_SEARCH_OPTS, SEARCH_OPTS
 from src.models import Song
 from src.ytdlp import BOT_CHECK
 from tests.conftest import video_id, video_url
@@ -188,23 +190,75 @@ def test_temporary_failure_of_a_result_is_not_no_result(client, results, video_e
 # --- the search that yt-dlp runs ---
 
 
-@pytest.mark.parametrize("terms", ["ytsearch50:x", "ytsearchall:x", "scsearch:x", "ytsearchdate:x", "file:/etc/passwd"])
-def test_text_cannot_select_another_search(client, ydl, monkeypatch, terms):
-    searches = []
+SMUGGLED = "x#__youtubedl_smuggle=%7B%22force_videoid%22%3A+%22x%22%7D"
+HOSTILE = [
+    "ytsearch50:x",
+    "ytsearchall:x",
+    "ytsearchdate:x",
+    "scsearch:x",
+    "a\nytsearch50:x",
+    ":ytsearch50:x",
+    SMUGGLED,
+    "--exec id",
+    "%(id)s",
+    "file:/etc/passwd",
+]
+# text for the public search, a refused url for the metadata route
+HOSTILE_URLS = ["127.0.0.1/x", "file:///etc/passwd", "http://127.0.0.1/x", f"https://a.example/{SMUGGLED}"]
+
+
+@pytest.fixture
+def real_search(monkeypatch):
+    """The real yt-dlp with no network. Gives the (text, count) pairs that reach the YouTube search, and the hosts that a call tried to open."""
+    searches, connections = [], []
 
     def get_results(self, query, n):
         searches.append((query, n))
         return self.playlist_result([], query, query)
 
+    def refuse(*args, **kwargs):
+        connections.append(args)
+        raise OSError("no network in this test")
+
     monkeypatch.setattr(yt_dlp, "YoutubeDL", RealYDL)
     monkeypatch.setattr(YoutubeSearchIE, "_get_n_results", get_results)
-    assert metadata(client, terms).status_code == 422
-    assert searches == [(terms, 10)]
+    # the postgres driver does not use the socket module
+    monkeypatch.setattr(RealYDL, "urlopen", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    return searches, connections
 
 
-def test_request_search_has_one_extractor():
-    with RealYDL(REQUEST_SEARCH_OPTS) as ydl:
-        assert list(ydl._ies) == [YoutubeSearchIE.ie_key()]
+@pytest.mark.parametrize("query", HOSTILE)
+def test_hostile_text_is_only_text_for_a_request(client, real_search, query):
+    response = metadata(client, query)
+    assert (response.status_code, response.json()["detail"]) == (422, NO_RESULT)
+    assert real_search == ([(query.replace("\n", " "), 10)], [])
+
+
+@pytest.mark.parametrize("query", [*HOSTILE_URLS, "", " \n"])
+def test_hostile_url_or_blank_request_reaches_no_search(client, real_search, query):
+    assert metadata(client, query).status_code == 422
+    assert real_search == ([], [])
+
+
+@pytest.mark.parametrize("query", [*HOSTILE, *HOSTILE_URLS])
+def test_hostile_text_is_only_text_for_the_public_search(client, real_search, query):
+    response = client.get("/song/search", params={"query": query})
+    assert (response.status_code, response.json()["results"]) == (200, [])
+    assert real_search == ([(query.replace("\n", " "), 5)], [])
+
+
+@pytest.mark.parametrize("query", ["", " \n", "\x00", "x" * (MAX_QUERY_LENGTH + 1)])
+def test_blank_or_long_public_search_is_422(client, real_search, query):
+    assert client.get("/song/search", params={"query": query}).status_code == 422
+    assert real_search == ([], [])
+
+
+@pytest.mark.parametrize(("opts", "extractors"), [(REQUEST_SEARCH_OPTS, {"YoutubeSearch"}), (SEARCH_OPTS, {"YoutubeSearch", "Youtube"})])
+def test_search_extractors(opts, extractors):
+    with RealYDL(opts) as ydl:
+        assert set(ydl._ies) == extractors
 
 
 # --- url or text ---

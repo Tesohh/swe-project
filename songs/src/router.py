@@ -12,7 +12,7 @@ from sqlmodel import col, select
 import src.db
 from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, find_song, song_file, song_from_query, song_or_404
 from src.models import Song, TaggerResult
-from src.urls import search_terms, source_of
+from src.urls import search_terms, search_text, source_of
 from src.ytdlp import error_text, open_ydl
 
 router = APIRouter(prefix="/song")
@@ -118,12 +118,13 @@ def song_info(song_id: int, session: src.db.SessionDep) -> SongResponse:
     return SongResponse(song=song_payload(song, song_file(song.id)))
 
 
-@router.get("/search")
-def search(query: str) -> SearchResponse:
-    """Searches the web for songs that match query. Returns up to 5 results, and nothing is downloaded."""
+@router.get("/search", responses=errors(422, 502))
+def search(query: Annotated[str, Query(min_length=1, max_length=MAX_QUERY_LENGTH)]) -> SearchResponse:
+    """Searches the web for songs that match query. Returns up to 5 results, and nothing is downloaded. A url is only text here."""
+    text = search_text(query)
     try:
         with open_ydl(SEARCH_OPTS) as ydl:
-            info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+            info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{text}", download=False)
     except yt_dlp.utils.DownloadError as err:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Search failed: {error_text(err)}") from err
 

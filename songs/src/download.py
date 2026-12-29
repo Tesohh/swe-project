@@ -231,6 +231,8 @@ def _extract_info(url: str) -> dict:
 
 # yt-dlp options for a search that finds a song, no download
 SEARCH_OPTS = {
+    # the search, and the videos that it finds. With no list, a query can reach the generic extractor
+    "allowed_extractors": ["youtube:search", "youtube"],
     "quiet": True,
     "no_warnings": True,
     "js_runtimes": {"node": {"path": "/usr/bin/node"}},
