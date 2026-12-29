@@ -11,11 +11,13 @@
   - `songs`: song catalog, downloads/strips songs with `yt-dlp`, streams audio. Postgres `postgres-songs` (`pgvector` image, for the tagger embeddings)
     - each new song is tagged one time by `inference`. The result is a `TaggerResult` row (`songs/src/models.py`), `Song.tagger_result_id` is null until then. Other services get the embeddings from `/internal/songs/embeddings`
     - `songs/src/urls.py` checks each url before `yt-dlp` gets it: YouTube hosts only. `SONG_EXTRA_HOSTS` (comma list) adds hosts, only for tests
+    - `query` of a request is a url or search terms (maximum `MAX_QUERY_LENGTH` in `common/schemas.py`). `search_terms` (`songs/src/urls.py`) decides, and its docstring has the rule. A text that looks like a url must pass the url checks and never becomes a search
+    - search terms (`_song_from_search` in `songs/src/download.py`) use the first YouTube result that passes the limits. Always put the fixed `ytsearch<n>:` prefix before the text, and allow only the `youtube:search` extractor (`GET /api/song/search` also needs `youtube`). A bot check or a network error is not "no result"
     - one song row per video: `source_of` (`songs/src/urls.py`) gives the identity of a url, `source` + `source_id` (unique). `source_url` is the standard url form, `found_by` is what the guest typed. For another host the url is the id
     - `queues` adds a song in two calls: `POST /internal/songs/metadata` checks the metadata and saves the row, `POST /internal/songs/{song_id}/download` downloads and tags it
     - never delete a song row after a failed download. Queue entries refer to it, and `queues` answers 502 for the full queue if a song is missing. A later request uses the row again
     - the lock of a song (`_song_lock`, in the process) covers the download. A parallel request waits for it
-    - `songs/src/download.py` limits a song to 30 minutes and 200 MB, and refuses streams, playlists and clips (422). The checks run on the metadata, during the download and on the file. A guest sees the detail of a 422, so do not put internal data in it
+    - `songs/src/download.py` limits a song to 30 minutes and 200 MB, and refuses streams, playlists and clips (422). A search skips such a result. The checks run on the metadata, during the download and on the file. A guest sees the detail of a 422, so do not put internal data in it
     - open `yt-dlp` only with `open_ydl` (`songs/src/ytdlp.py`). It adds the optional YouTube cookies from `YTDLP_COOKIES_FILE` (see `README.md`). Never log or return cookie data
   - `queues`: rooms, queues, votes, and `sse` (live updates, not websocket). Postgres `postgres-queues`
     - requests and votes come from guests with no account, identified by the `guest-session` cookie (`queues/src/guest.py`). Host actions need the auth JWT

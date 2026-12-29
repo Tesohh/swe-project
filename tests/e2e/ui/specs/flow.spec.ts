@@ -198,13 +198,13 @@ test.describe("room page", () => {
 		await expect(page.getByPlaceholder("Youtube URL")).toHaveCount(0)
 	})
 
-	test("a request that is not a url shows the songs error", async ({ browser }) => {
+	test("a url with no scheme shows the songs error", async ({ browser }) => {
 		const roomId = await hostRoom(await newPage(browser), [])
 		const page = await newPage(browser)
 		await page.goto(`/room/${roomId}`)
-		await page.getByPlaceholder("Youtube URL").fill("some song name")
+		await page.getByPlaceholder("Youtube URL").fill("youtube.com/watch?v=x")
 		await page.getByRole("button", { name: "Add" }).click()
-		await expect(page.getByTestId("message")).toHaveText("Only a song url is accepted for now")
+		await expect(page.getByTestId("message")).toHaveText("A song url must start with http:// or https://")
 	})
 
 	test("a missing source shows the songs error", async ({ browser }) => {

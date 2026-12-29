@@ -21,10 +21,10 @@ def test_request_sends_query_to_songs(client, room, services):
 
 
 def test_songs_4xx_keeps_status(client, room, services):
-    services["metadata"].respond(422, json={"detail": "Only a song url is accepted for now"})
+    services["metadata"].respond(422, json={"detail": "No song found for this search"})
     response = request_song(client, room, 1)
     assert response.status_code == 422
-    assert response.json()["detail"] == "Only a song url is accepted for now"
+    assert response.json()["detail"] == "No song found for this search"
 
 
 def test_songs_5xx_is_502(client, room, services):

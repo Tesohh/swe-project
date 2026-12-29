@@ -92,6 +92,24 @@ def test_request_empty_query_is_422(client, room):
     assert client.post(f"/room/{room}/queue/request", json={"query": ""}).status_code == 422
 
 
+def test_request_maximum_query_length(client, room, services):
+    as_user(client, GUEST)
+    services["lookup"].respond(200, json={"song_id": None})
+    services["metadata"].respond(200, json={"song": fake_song(1)})
+    codes = [client.post(f"/room/{room}/queue/request", json={"query": "x" * n}).status_code for n in (501, 500)]
+    assert codes == [422, 201]
+    assert services["metadata"].call_count == 1
+
+
+def test_search_result_that_is_banned_is_409(client, room, services):
+    host_put(client, f"/room/{room}/queue/ban/1")
+    as_user(client, GUEST)
+    services["lookup"].respond(200, json={"song_id": None})
+    services["metadata"].respond(200, json={"song": fake_song(1)})
+    assert client.post(f"/room/{room}/queue/request", json={"query": "some song name"}).status_code == 409
+    assert by_id(room) == {}
+
+
 def test_request_unknown_room_is_404(client, services):
     assert request_song(client, 999, 1).status_code == 404
 

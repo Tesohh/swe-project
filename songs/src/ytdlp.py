@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import yt_dlp
+from yt_dlp.networking.exceptions import RequestError
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +54,12 @@ def open_ydl(opts: dict) -> yt_dlp.YoutubeDL:
 
 def is_bot_check(err: Exception) -> bool:
     return "not a bot" in str(err)
+
+
+def is_temporary(err: Exception) -> bool:
+    """True if YouTube did not answer or limits the session. The video can be available."""
+    cause = (getattr(err, "exc_info", None) or (None, None))[1]
+    return "rate-limited" in str(err) or any(isinstance(error, RequestError) for error in (cause, getattr(cause, "cause", None)))
 
 
 def error_text(err: Exception) -> str:

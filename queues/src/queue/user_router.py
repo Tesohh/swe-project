@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from common.schemas import errors
+from common.schemas import MAX_QUERY_LENGTH, errors
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 from sqlmodel import select
@@ -37,7 +37,7 @@ router = APIRouter(prefix="/room")
 class RequestBody(BaseModel):
     """The song that a guest asks for."""
 
-    query: str = Field(min_length=1)  # url of the song, a search text comes later
+    query: str = Field(min_length=1, max_length=MAX_QUERY_LENGTH)  # url of the song, or search terms
 
 
 @router.get("/{room_id}/queue", dependencies=[NeedsRoomAccess], responses=errors(403, 404, 502))

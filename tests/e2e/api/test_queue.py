@@ -172,12 +172,18 @@ def test_empty_query_is_422(host, guest):
     assert guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": ""}).status_code == 422
 
 
-def test_not_a_url_keeps_the_songs_error(host, guest):
+# search terms need YouTube, so only the unit tests of songs test them
+def test_url_with_no_scheme_keeps_the_songs_error(host, guest):
     room_id = host.create_room()
-    response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "some song name"})
+    response = guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "youtube.com/watch?v=x"})
     assert response.status_code == 422
     # the queues service passes on the 422 and the detail of the songs service
-    assert response.json()["detail"] == "Only a song url is accepted for now"
+    assert response.json()["detail"] == "A song url must start with http:// or https://"
+
+
+def test_too_long_query_is_422(host, guest):
+    room_id = host.create_room()
+    assert guest.client.post(f"/api/room/{room_id}/queue/request", json={"query": "x" * 501}).status_code == 422
 
 
 def test_other_host_is_422(host, guest):
