@@ -27,8 +27,8 @@
     - states of an entry (`queues/src/models.py`): `downloading` -> `queued`, `requested` or `rejected`, then `playing`, `paused` and `played`. `downloading` and `requested` entries are in `pending` and have no position
     - `queues/src/queue/downloads.py` runs one task per `downloading` entry (4 parallel downloads). A task holds no database connection during the download, and writes the result in the room lock, only if the entry is still `downloading`. The service starts the tasks again after a restart. Run only one process of `queues`
     - `audio_gate` (`queues/src/queue/gate.py`) decides the next state from the tagger result: `good` -> `queued`, `not_music` -> `rejected`, no result -> `requested`
-    - `decision_gate` (`queues/src/queue/gate.py`) then checks a `good` song against the room `description` with the decision model: yes -> `queued`, no -> `rejected`. There is no "unsure"
-      - `queues/src/queue/decision.py` is the client. `decision_body` makes the text for the model. Its wording was measured, so do not change it with no new measurement
+    - `decision_gate` (`queues/src/queue/gate.py`) then checks a `good` song against the room `description` with the decision model. The question is if the song breaks a music rule in the description, so yes (probability > 0.5) -> `rejected`, no -> `queued`. There is no "unsure"
+      - `queues/src/queue/decision.py` is the client. `decision_body` makes the text for the model. The wording of the text and of the question was measured, so do not change it with no new measurement
       - the model is asked only if `DECISION_BASE` is set, the description is not blank, and the host did not request the song (`by_host`)
       - a model that is down, slow or gives a wrong answer never rejects or blocks a song. The song is then `queued`, and the log shows it
       - hold no database connection and no room lock during the model call

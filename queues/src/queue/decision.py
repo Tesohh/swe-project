@@ -1,4 +1,4 @@
-"""Client of the decision model (llama.cpp, System One API). It answers if a song fits the description of a room."""
+"""Client of the decision model (llama.cpp, System One API). It answers if a song breaks a music rule in the description of a room."""
 
 import asyncio
 import logging
@@ -11,14 +11,15 @@ from fastapi import HTTPException
 log = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 30.0  # the model answers one request at a time, and MAX_DOWNLOADS songs can wait for it
-CUTOFF = 0.5  # minimum probability of yes
+CUTOFF = 0.5  # a song with a higher probability to break a rule does not fit the room
 
 # the full state must fit in the context of the model (-c in docker-compose.yml)
 MAX_DESCRIPTION = 1000
 MAX_NAME = 200  # title and artist
 TOP_LABELS = 3
 
-QUESTIONS = {"fits": {"type": "noul", "instructions": "Does this song fit the room description?"}}
+# yes means that the song does not fit. A description with no music rule must not reject songs
+QUESTIONS = {"breaks_rule": {"type": "noul", "instructions": "Does this song break a music rule in the room description?"}}
 
 
 def _line(text: str, limit: int) -> str:
@@ -51,8 +52,8 @@ def decision_body(description: str, song: dict) -> dict:
 
 
 def _probability(answer: dict) -> float:
-    """The probability of yes in an answer of the model, or ValueError."""
-    value = answer["answers"]["fits"]["noul"]
+    """The probability that the song breaks a rule, from an answer of the model, or ValueError."""
+    value = answer["answers"]["breaks_rule"]["noul"]
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or not 0 <= value <= 1:
         raise ValueError("not a probability")
     return value
@@ -63,7 +64,7 @@ def enabled() -> bool:
 
 
 async def fits_room(description: str, song: dict) -> bool | None:
-    """True if the model says that song fits description. None if the model gives no usable answer, for any reason."""
+    """True if the model says that song breaks no music rule in description. None if the model gives no usable answer, for any reason."""
     key = os.environ.get("DECISION_API_KEY", "").strip()
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
@@ -82,5 +83,5 @@ async def fits_room(description: str, song: dict) -> bool | None:
         reason = err.status_code if isinstance(err, HTTPException) else type(err).__name__
         log.warning("no decision for song %s, so it is accepted: %s", song.get("id"), reason)
         return None
-    log.info("decision for song %s: %.2f", song.get("id"), probability)
-    return probability >= CUTOFF
+    log.info("decision for song %s: breaks a rule with probability %.2f", song.get("id"), probability)
+    return probability <= CUTOFF

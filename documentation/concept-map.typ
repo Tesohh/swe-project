@@ -96,7 +96,7 @@
   rel(<auth>, <queues>, [deletes user data], side: right, pos: 0.5),
   rel(<songs>, <ytdlp>, [downloads with], side: left),
   rel(<songs>, <tagger>, [tags songs with], side: left),
-  rel(<queues>, <llama>, [asks if a song fits], side: right, pos: 0.65),
+  rel(<queues>, <llama>, [asks if a song breaks a rule], side: right, pos: 0.65),
   rel(<llama>, <models>, [runs], side: left),
 
   // Library

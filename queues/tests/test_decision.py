@@ -43,7 +43,7 @@ def test_body():
             "- moods: energetic 60%, dark 45%\n"
             "- energy: 75% (0% = calm, 100% = intense)\n"
         ),
-        "questions": {"fits": {"type": "noul", "instructions": "Does this song fit the room description?"}},
+        "questions": {"breaks_rule": {"type": "noul", "instructions": "Does this song break a music rule in the room description?"}},
     }
 
 
@@ -76,11 +76,11 @@ def test_decision_gate():
 
 @pytest.fixture
 def model(services, monkeypatch):
-    """Route of the model. It says no. Each download gives a good song."""
+    """Route of the model. It says that each song breaks a rule. Each download gives a good song."""
     monkeypatch.setenv("DECISION_BASE", BASE + "/")
     services["download"].mock(side_effect=lambda request, song_id: httpx.Response(200, json={"song": tagged_song(int(song_id), "good")}))
     route = services.post(f"{BASE}/v1/systemone")
-    route.mock(return_value=says(0.1))
+    route.mock(return_value=says(0.9))
     return route
 
 
@@ -96,11 +96,12 @@ def room(client) -> int:
 
 
 def says(value) -> httpx.Response:
+    """Answer of the model: the probability that the song breaks a rule."""
     # not json=, because httpx refuses NaN
-    return httpx.Response(200, text=json.dumps({"answers": {"fits": {"type": "noul", "noul": value}}}))
+    return httpx.Response(200, text=json.dumps({"answers": {"breaks_rule": {"type": "noul", "noul": value}}}))
 
 
-def test_song_that_does_not_fit_is_rejected(client, room, model, published):
+def test_high_probability_to_break_a_rule_rejects(client, room, model, published):
     entry = add_requested(client, room, 1)
     row = by_id(room)[entry]
     assert (row.state, row.reject_reason, row.position) == ("rejected", DOES_NOT_FIT, None)
@@ -110,7 +111,14 @@ def test_song_that_does_not_fit_is_rejected(client, room, model, published):
     assert "authorization" not in request.headers
 
 
-@pytest.mark.parametrize(("value", "state"), [(0, "rejected"), (0.499, "rejected"), (0.5, "queued"), (1, "queued")])
+def test_low_probability_to_break_a_rule_queues(client, room, model, published):
+    model.mock(return_value=says(0.1))
+    entry = add_requested(client, room, 1)
+    assert order(room) == [entry]
+    assert published[-1] == (room, {"topic": "queue", "type": "queued", "entry_id": entry})
+
+
+@pytest.mark.parametrize(("value", "state"), [(0, "queued"), (0.5, "queued"), (0.501, "rejected"), (1, "rejected")])
 def test_cutoff(client, room, model, value, state):
     model.mock(return_value=says(value))
     assert result_of(client, room, 1).state == state
@@ -137,11 +145,12 @@ def test_api_key(client, room, model, monkeypatch, caplog):
         {"return_value": httpx.Response(200, text="<html>")},
         {"return_value": httpx.Response(200, json=[])},
         {"return_value": httpx.Response(200, json={"answers": {}})},
+        {"return_value": httpx.Response(200, json={"answers": {"fits": {"type": "noul", "noul": 0.9}}})},
         {"return_value": says(None)},
-        {"return_value": says("0.1")},
-        {"return_value": says(False)},
+        {"return_value": says("0.9")},
+        {"return_value": says(True)},
         {"return_value": says(float("nan"))},
-        {"return_value": says(float("-inf"))},
+        {"return_value": says(float("inf"))},
         {"return_value": says(-0.1)},
         {"return_value": says(1.1)},
     ],
@@ -215,7 +224,7 @@ def test_model_call_holds_no_connection_and_no_lock(client, room, model):
         seen.append(src.db.engine.pool.checkedout())
         with src.db.engine.begin() as conn:
             conn.exec_driver_sql("SELECT id FROM rooms FOR UPDATE NOWAIT")
-        return says(0.9)
+        return says(0.1)
 
     model.mock(side_effect=answer)
     entry = add_requested(client, room, 1)
@@ -224,12 +233,12 @@ def test_model_call_holds_no_connection_and_no_lock(client, room, model):
 
 
 def test_song_from_the_history_is_not_checked_again(client, room, model):
-    model.mock(return_value=says(0.9))
+    model.mock(return_value=says(0.1))
     entry = add_requested(client, room, 1)
     host_put(client, f"/room/{room}/queue/next")
     host_put(client, f"/room/{room}/queue/next")
     assert by_id(room)[entry].state == "played"
-    model.mock(return_value=says(0.1))
+    model.mock(return_value=says(0.9))
     add_requested(client, room, 1)
     assert order(room) == [entry]
     assert model.call_count == 1
@@ -291,7 +300,7 @@ def test_host_request_during_the_model_call_wins(client, room, model, published)
     def answer(request):
         with src.db.Session(src.db.engine) as session:
             assert request_entry(session, room, 1, guest_id_of(HOST), is_host=True)[1] is None
-        return says(0.1)
+        return says(0.9)
 
     model.mock(side_effect=answer)
     entry = add_requested(client, room, 1)

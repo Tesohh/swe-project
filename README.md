@@ -84,13 +84,17 @@ services:
 
 # Decision model
 
-The `decision` container runs a decision model (Kev 4B, with `llama.cpp`). It answers one question for each requested song: does the song fit the description of the room? A song that does not fit is rejected, and the host can accept it by hand.
+The `decision` container runs a decision model (Kev 4B, with `llama.cpp`). It answers one question for each requested song: does the song break a music rule in the description of the room? A song that breaks a rule is rejected, and the host can accept it by hand.
 
 - The model is asked only for songs with a good tagger result, in rooms with a description. Songs that the host requests are not checked
 - The model gets the title, the artist, the tagger result and the first 1000 characters of the description
 - If the model is not available, a song is accepted and the log of `queues` shows "no decision"
 - The first start downloads the model (3 GB) to the volume `decision_models`. Songs are accepted with no check during the download. Later starts use the file
-- Known weak case: a description that only excludes music, for example "No rap please, everything else is welcome", can reject other songs too. A description of the music that you want works better
+- A description with no music rule should not reject songs, but the model is not always right: "Our room for the lunch break" rejects a metal song
+- Known weak cases:
+  - A description that names a type of music but gives no clear rule, for example "Jazz club", can accept other music too. "Only jazz" works better, but the German "Nur Jazz" accepts all music
+  - "No rap please, everything else is welcome" can reject a metal song
+  - "Only songs in German" can accept a song in another language
 - On the CPU (4 threads) it needs about 5 GB of RAM: 2 GB for the process, and 3 GB for the model file, which the system can drop from memory when it needs the space. One answer takes about 2 seconds, or more for a long description. After 30 seconds the song is accepted
 
 Variables of the local stack, in the shell or in `.env`:
