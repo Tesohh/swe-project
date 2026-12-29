@@ -85,9 +85,16 @@ def test_lookup_of_an_unknown_song_is_null(client, ydl, url):
     assert ydl.extract_calls == []
 
 
-@pytest.mark.parametrize("query", ["", "despacito", "https://a.example/x"])
+@pytest.mark.parametrize("query", ["", " ", "https://a.example/x", "a.example/x"])
 def test_lookup_of_a_refused_url_is_422(client, query):
     assert lookup(client, query).status_code == 422
+
+
+@pytest.mark.parametrize("query", ["despacito", "AC/DC Back in Black", "ytsearch50:x"])
+def test_lookup_of_search_terms_is_null(client, ydl, query):
+    response = lookup(client, query)
+    assert (response.status_code, response.json()) == (200, {"song_id": None})
+    assert ydl.extract_calls == []
 
 
 # --- parallel requests ---

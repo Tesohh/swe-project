@@ -6,6 +6,7 @@ The DB row id is the filename on disk: songs/<id>.mp3.
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import yt_dlp
@@ -17,8 +18,8 @@ from sqlmodel import Session, select
 import src.db
 from src.models import Song
 from src.tagger import retry_due, tag_song
-from src.urls import Source, checked_url, confirmed_source, is_youtube, source_of
-from src.ytdlp import error_text, is_bot_check, open_ydl
+from src.urls import Source, checked_url, confirmed_source, is_youtube, search_terms, source_of, video_source
+from src.ytdlp import error_text, is_bot_check, is_temporary, open_ydl
 
 SONGS_DIR = Path("./songs")
 PARTIAL_SUFFIXES = (".part", ".partial", ".frag", ".ytdl")
@@ -48,6 +49,7 @@ TOO_LARGE = f"The song file is too large. The maximum is {MAX_FILE_BYTES // 1_00
 LIVE = "A live or planned stream is not accepted"
 PLAYLIST = "A playlist is not accepted. Use the url of one song"
 UNKNOWN_DURATION = "Cannot read the duration of the song"
+NO_RESULT = "No song found for this search. Use other words, or the url of the song"
 
 # YouTube gives no metadata for a planned stream, only one of these messages
 PLANNED_STREAM = re.compile(r"live event will begin|premieres in|premiere will begin", re.IGNORECASE)
@@ -235,6 +237,20 @@ SEARCH_OPTS = {
 }
 
 
+# yt-dlp options for a song request with search terms. Reads only the result list, not the videos
+REQUEST_SEARCH_OPTS = {
+    **SEARCH_OPTS,
+    "extract_flat": "in_playlist",
+    "allowed_extractors": ["youtube:search"],
+    # the guest waits, and queues stops after 60 seconds
+    "socket_timeout": 10,
+    "extractor_retries": 1,
+}
+REQUEST_SEARCH_RESULTS = 10
+MAX_TRIES = 3  # results to read in full
+SEARCH_BUDGET_SECONDS = 30  # no new try after this time
+
+
 def find_song(session: Session, source: Source) -> Song | None:
     """Row of the song with this source, or None if it is new."""
     if source.source_id is None:
@@ -272,9 +288,8 @@ def _read_metadata(source: Source) -> tuple[Source, dict]:
     return confirmed, info
 
 
-def song_from_query(session: Session, query: str) -> Song:
-    """Row of the song that query names, with no download. A new song gets a row, with query as the input it was found by."""
-    source = source_of(query)
+def _song_of(session: Session, source: Source, query: str) -> Song:
+    """Row of the song with this source. A new song gets a row, with query as the input it was found by."""
     song = find_song(session, source)
     if song is None:
         session.commit()  # gives the connection back during the network call
@@ -286,6 +301,52 @@ def song_from_query(session: Session, query: str) -> Song:
     # the row can be older than the limits
     _check_limits({"duration": song.duration})
     return song
+
+
+def _within_limits(info: dict) -> bool:
+    try:
+        _check_limits(info)
+    except HTTPException:
+        return False
+    return True
+
+
+def _search(terms: str) -> list[Source]:
+    """Videos that YouTube finds for terms, best first, with no result that is above the limits."""
+    try:
+        with open_ydl(REQUEST_SEARCH_OPTS) as ydl:
+            # the fixed prefix selects the search, so a prefix in terms is only text
+            info = ydl.extract_info(f"ytsearch{REQUEST_SEARCH_RESULTS}:{terms}", download=False)
+    except yt_dlp.utils.DownloadError as err:
+        if is_bot_check(err):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, error_text(err)) from err
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Search failed: {error_text(err)}") from err
+
+    entries = [entry for entry in (info or {}).get("entries") or [] if entry and _within_limits(entry)]
+    return [source for source in map(video_source, entries) if source is not None]
+
+
+def _song_from_search(session: Session, terms: str) -> Song:
+    """Row of the first search result that is available and passes the limits. 422 if there is none."""
+    deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    for source in _search(terms)[:MAX_TRIES]:
+        try:
+            return _song_of(session, source, terms)
+        except HTTPException as err:
+            cause = err.__cause__
+            if err.status_code >= 500 or (isinstance(cause, Exception) and is_bot_check(cause)):
+                raise
+            if isinstance(cause, Exception) and is_temporary(cause):
+                raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Search failed: {err.detail}") from err
+        if time.monotonic() >= deadline:
+            break
+    raise _rejected(NO_RESULT)
+
+
+def song_from_query(session: Session, query: str) -> Song:
+    """Row of the song that query names, a url or search terms, with no download."""
+    terms = search_terms(query)
+    return _song_of(session, source_of(query), query) if terms is None else _song_from_search(session, terms)
 
 
 def _download_song(session: Session, song_id: int) -> tuple[Song, Path | None]:

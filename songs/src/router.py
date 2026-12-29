@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Annotated
 
 import yt_dlp
-from common.schemas import SongPayload, Status, TaggerResultPayload, errors
+from common.schemas import MAX_QUERY_LENGTH, SongPayload, Status, TaggerResultPayload, errors
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -12,7 +12,7 @@ from sqlmodel import col, select
 import src.db
 from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, find_song, song_file, song_from_query, song_or_404
 from src.models import Song, TaggerResult
-from src.urls import source_of
+from src.urls import search_terms, source_of
 from src.ytdlp import error_text, open_ydl
 
 router = APIRouter(prefix="/song")
@@ -42,7 +42,7 @@ class SongList(BaseModel):
 class SongLookup(BaseModel):
     """Result of a song lookup, for the other services."""
 
-    song_id: int | None  # null = new song, or only yt-dlp can find the video id of the url
+    song_id: int | None  # null = new song, search terms, or only yt-dlp can find the video id of the url
 
 
 class SongEmbedding(BaseModel):
@@ -145,7 +145,7 @@ def search(query: str) -> SearchResponse:
 
 
 class MetadataBody(BaseModel):
-    query: str = Field(min_length=1)
+    query: str = Field(min_length=1, max_length=MAX_QUERY_LENGTH)  # url of the song, or search terms
 
 
 # not async: yt-dlp blocks, so the route runs in a worker thread
@@ -167,9 +167,9 @@ async def download(song_id: int, session: src.db.SessionDep) -> SongEnvelope:
 
 
 @internal.get("/songs/lookup", responses=errors(422))
-def lookup_song(session: src.db.SessionDep, query: Annotated[str, Query(min_length=1)]) -> SongLookup:
-    """Id of the song that query names, with no network call and no download."""
-    song = find_song(session, source_of(query))
+def lookup_song(session: src.db.SessionDep, query: Annotated[str, Query(min_length=1, max_length=MAX_QUERY_LENGTH)]) -> SongLookup:
+    """Id of the song that query names, with no network call and no download. Null for search terms."""
+    song = find_song(session, source_of(query)) if search_terms(query) is None else None
     return SongLookup(song_id=song.id if song else None)
 
 

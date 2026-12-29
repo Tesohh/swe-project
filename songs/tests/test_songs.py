@@ -78,11 +78,6 @@ def test_download_reuse_restores_missing_file(client, ydl):
     assert ydl.download_calls == [ABC, ABC]
 
 
-def test_download_search_text_is_422(client, ydl):
-    assert download(client, "despacito").status_code == 422
-    assert ydl.extract_calls == []
-
-
 def test_download_other_host_is_422(client, session, ydl):
     response = download(client, "https://a.example/song.mp3")
     assert response.status_code == 422

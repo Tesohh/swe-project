@@ -1,4 +1,4 @@
-"""Check of the urls that yt-dlp may open, and the identity of the song that a url names."""
+"""Tells a url from search terms, checks the urls that yt-dlp may open, and gives the identity of the song that a url names."""
 
 import os
 import re
@@ -17,6 +17,16 @@ VIDEO_PATHS = frozenset({"shorts", "live", "embed", "v", "e"})
 NOT_VIDEO_IDS = frozenset({"videoseries", "live_stream"})
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
+# a path, or a query or fragment that is not empty. "What.is.love?" has none
+_PATH = r"(?::\d+)?(?:[/\\]|[?#]\S)"
+# in all positions of the text: a scheme, or a YouTube host with a path
+URL_PART = re.compile(rf"://|^https?:\S|^//\S|(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(YOUTUBE_HOSTS)))})\.?{_PATH}", re.IGNORECASE)
+# the full text, with no space: a domain name or an IPv4 address with a path
+HOST_WITH_PATH = re.compile(
+    rf"(?:[^\s/?#\\@]*@)?(?:(?:[\w-]+\.)+(?:[^\W\d_]{{2,}}|xn--[\w-]+)|\d{{1,3}}(?:\.\d{{1,3}}){{3}})\.?{_PATH}\S*", re.IGNORECASE
+)
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
 
 def _refused(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
@@ -31,11 +41,28 @@ def is_youtube(url: str) -> bool:
     return urlsplit(url).hostname in YOUTUBE_HOSTS
 
 
+def search_terms(query: str) -> str | None:
+    """Search terms in query, with single spaces, or None if query looks like a url. 422 if it is blank.
+
+    A text that looks like a url must go through checked_url, and never becomes a search. It is one of these:
+    - a text with "://", or one that starts with "http:", "https:" or "//"
+    - a text with a YouTube host and a path, eg. "listen to youtu.be/x"
+    - one word that is a host with a dot and a path, eg. "evil.com/x". "AC/DC" has no dot, "Mr. Big/x" has a space
+    """
+    text = query.strip()
+    if URL_PART.search(text) or HOST_WITH_PATH.fullmatch(text):
+        return None
+    terms = " ".join(CONTROL_CHARACTERS.sub(" ", text).split())
+    if not terms:
+        raise _refused("Write the name of a song, or its url")
+    return terms
+
+
 def checked_url(query: str) -> str:
     """Url for yt-dlp, with a lower case host and no port or fragment. 422 if the host is not accepted."""
     url = query.strip()
     if not url.lower().startswith(("http://", "https://")):
-        raise _refused("Only a song url is accepted for now")
+        raise _refused("A song url must start with http:// or https://")
 
     # url parsers do not agree on these characters, so yt-dlp could open another host
     if "\\" in url or " " in url or not url.isprintable():
@@ -96,8 +123,13 @@ def source_of(query: str) -> Source:
     return Source(YOUTUBE, None, url) if video_id is None else youtube_source(video_id)
 
 
+def video_source(info: dict) -> Source | None:
+    """Source of a YouTube video from its yt-dlp metadata, or None if info does not name a video."""
+    return youtube_source(info["id"]) if _is_video_id(info.get("id")) else None
+
+
 def confirmed_source(source: Source, info: dict) -> Source | None:
     """Source with the video id that yt-dlp found, which is the correct one. None if there is no video id."""
     if source.source != YOUTUBE:
         return source
-    return youtube_source(info["id"]) if _is_video_id(info.get("id")) else None
+    return video_source(info)

@@ -4,6 +4,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+MAX_QUERY_LENGTH = 500  # characters of a song request, a url or search terms
+
 
 class Status(BaseModel):
     """Plain answer of a route that has nothing to return."""
