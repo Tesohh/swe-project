@@ -19,7 +19,7 @@ It is meant for
 - `fastapi` python server
   - for downloading/streaming songs with `yt-dl`
 - QR Code system
-- Manually moderated queue system (no AI model for now)
+- Queue system with an automatic check of each song. The host can accept a song that the check rejected
 
 # Ideas for the future
 
@@ -82,13 +82,49 @@ services:
 - If the message comes back, export a new file and replace the old one
 - Never commit the file and never send it to other people
 
+# Decision model
+
+The `decision` container runs a decision model (Kev 4B, with `llama.cpp`). It answers one question for each requested song: does the song fit the description of the room? A song that does not fit is rejected, and the host can accept it by hand.
+
+- The model is asked only for songs with a good tagger result, in rooms with a description. Songs that the host requests are not checked
+- The model gets the title, the artist, the tagger result and the first 1000 characters of the description
+- If the model is not available, a song is accepted and the log of `queues` shows "no decision"
+- The first start downloads the model (3 GB) to the volume `decision_models`. Songs are accepted with no check during the download. Later starts use the file
+- Known weak case: a description that only excludes music, for example "No rap please, everything else is welcome", can reject other songs too. A description of the music that you want works better
+- On the CPU (4 threads) it needs about 5 GB of RAM: 2 GB for the process, and 3 GB for the model file, which the system can drop from memory when it needs the space. One answer takes about 2 seconds, or more for a long description. After 30 seconds the song is accepted
+
+Variables of the local stack, in the shell or in `.env`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DECISION_REPLICAS` | `1` | `0` does not start the container |
+| `DECISION_BASE` | `http://decision:8080` | url of the model server, for `queues`. Empty = `queues` does not ask a model |
+| `DECISION_API_KEY` | empty | key that `queues` sends and that the container then needs |
+| `LLAMA_VARIANT` | `server` | variant of the `llama.cpp` image. `server` is for the CPU, `server-vulkan` and `server-cuda` are for a GPU |
+
+On a machine with little RAM, turn the service off with these two lines in `.env`:
+
+```sh
+DECISION_REPLICAS=0
+DECISION_BASE=
+```
+
+A GPU variant also needs access to the GPU (not tested with this stack). Add it in `docker-compose.override.yml`, for example for `server-vulkan`:
+
+```yaml
+services:
+    decision:
+        devices:
+            - /dev/dri:/dev/dri
+```
+
 # Tests
 
 - Unit tests: in `<service>/tests`, run with `uv run pytest` in the service dir. Other services are mocked
 - End-to-end tests: in `tests/e2e`. They start the full stack with docker compose and check real behaviour through the `caddy` gateway
   - `tests/e2e/api`: pytest suite for auth, rooms, songs, queue, votes and live events (SSE)
   - `tests/e2e/ui`: Playwright suite for the main flows in the browser
-  - songs come from a local `media` container (`tests/e2e/media`), so no internet is necessary. `inference` does not run
+  - songs come from a local `media` container (`tests/e2e/media`), so no internet is necessary. `inference` and `decision` do not run
 
 Run both suites (the stack and its volumes are removed after):
 
