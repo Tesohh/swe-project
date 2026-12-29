@@ -4,7 +4,7 @@ Locust sends many callers through the `caddy` gateway. The flows come from `test
 
 | User class | What it does |
 |---|---|
-| `GuestVoter` | guest with no account: reads the queue, requests songs, votes and unvotes |
+| `GuestVoter` | guest with no account: reads the queue, requests songs, votes and unvotes. A 409 for the limit of open requests is not a failure |
 | `ScreenViewer` | holds an SSE stream. `vote -> voted event` is the latency from a vote to the event |
 | `Host` | signs up, creates a room, requests songs and waits for each download (`GET queue`), accepts, next, toggle, move, ban, remove, deletes the room |
 | `Player` | song info, whole stream, `Range` stream |

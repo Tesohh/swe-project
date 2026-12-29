@@ -259,7 +259,7 @@ def test_move_negative_position_is_422(client, room, three):
 
 
 def test_move_requested_entry_is_409(client, room, three):
-    pending = add_requested(client, room, 9)
+    pending = add_requested(client, room, 9, OTHER)
     assert host_put(client, f"/room/{room}/queue/move/{pending}", json={"position": 0}).status_code == 409
 
 
@@ -343,7 +343,7 @@ def test_next_skips_entries_that_are_not_playable(client, room, three):
 
 
 def test_next_amount_counts_playable_entries_only(client, room, three):
-    d = add_queued(client, room, 4)
+    d = add_queued(client, room, 4, OTHER)
     host_put(client, f"/room/{room}/queue/next")  # 0 plays
     downvote(client, room, three[1])
     assert host_put(client, f"/room/{room}/queue/next", params={"amount": 2}).status_code == 200
@@ -758,7 +758,7 @@ def test_next_after_prev_plays_the_song_that_was_left(client, room, three):
 
 @pytest.mark.parametrize("single_calls", [False, True])
 def test_prev_amount_gives_same_order_as_single_calls(client, room, single_calls):
-    a, b, c, d, e = [add_queued(client, room, song) for song in range(1, 6)]
+    a, b, c, d, e = [add_queued(client, room, song, HOST) for song in range(1, 6)]
     # play order differs from id order
     host_put(client, f"/room/{room}/queue/move/{c}", json={"position": 0})
     host_put(client, f"/room/{room}/queue/move/{b}", json={"position": 1})
@@ -845,7 +845,7 @@ def test_remove_playing_entry(client, room, started):
 
 
 def test_remove_requested_entry(client, room, three, session):
-    pending = add_requested(client, room, 9)
+    pending = add_requested(client, room, 9, OTHER)
     before = order(room)
     as_user(client, HOST)
     assert client.delete(f"/room/{room}/queue/item/{pending}").status_code == 200
@@ -868,7 +868,7 @@ def test_remove_entry_of_other_room_is_404(client, services):
 
 
 def test_history_newest_first_and_max_ten(client, room):
-    entries = [add_queued(client, room, song) for song in range(1, 13)]
+    entries = [add_queued(client, room, song, HOST) for song in range(1, 13)]
     for _ in entries:
         host_put(client, f"/room/{room}/queue/next")
     history = queue_of(client, room)["history"]

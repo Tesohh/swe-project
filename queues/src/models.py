@@ -9,6 +9,8 @@ QUEUE_STATES = ("downloading", "requested", "queued", "playing", "paused", "play
 ORDERED_STATES = ("queued", "playing", "paused")
 # states that wait for the download or for the host
 PENDING_STATES = ("downloading", "requested")
+# states that count for the request limit of a guest
+OPEN_STATES = ("downloading", "requested", "queued")
 STATE_IN = "(" + ", ".join(f"'{state}'" for state in QUEUE_STATES) + ")"
 
 

@@ -90,8 +90,8 @@ class Api:
     def delete_room(self, room_id: int) -> None:
         self.call("DELETE", f"/api/room/delete/{room_id}", name="/api/room/delete/[id]")
 
-    def request_song(self, room_id: int, url: str) -> requests.Response:
-        return self.call("POST", f"/api/room/{room_id}/queue/request", name="/api/room/[id]/queue/request", ok=(201,), json={"query": url})
+    def request_song(self, room_id: int, url: str, ok: tuple[int, ...] = (201,)) -> requests.Response:
+        return self.call("POST", f"/api/room/{room_id}/queue/request", name="/api/room/[id]/queue/request", ok=ok, json={"query": url})
 
     def wait_downloaded(self, room_id: int, entry_id: int) -> str:
         """State of an entry after its download, or "gone" if it is not in the queue."""

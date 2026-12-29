@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 import src.db
 from src.models import Vote
 from src.queue import order
-from tests.conftest import GUEST
+from tests.conftest import GUEST, HOST
 from tests.helpers import add_queued, add_requested, by_id, check_invariants, create_room, entries, host_put, other_client, request_song, settle
 
 
@@ -18,7 +18,7 @@ def _in_session(func, *args):
 
 def test_parallel_accepts_keep_dense_order(client, services):
     room = create_room(client)
-    ids = [add_requested(client, room, song) for song in range(1, 9)]
+    ids = [add_requested(client, room, song, HOST) for song in range(1, 9)]
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(lambda entry: _in_session(order.accept_entry, room, entry), ids))
@@ -28,7 +28,7 @@ def test_parallel_accepts_keep_dense_order(client, services):
 
 def test_parallel_moves_keep_dense_order(client, services):
     room = create_room(client)
-    ids = [add_queued(client, room, song) for song in range(1, 7)]
+    ids = [add_queued(client, room, song, HOST) for song in range(1, 7)]
 
     jobs = [(entry, position) for entry in ids for position in (0, 5, 2)]
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -70,13 +70,13 @@ def test_parallel_requests_make_one_entry_with_one_vote_per_guest(client, servic
 def test_parallel_requests_of_played_songs_keep_dense_order(client, services):
     room = create_room(client)
     for song in range(1, 5):
-        add_queued(client, room, song)
+        add_queued(client, room, song, HOST)
     for _ in range(5):
         host_put(client, f"/room/{room}/queue/next")
     assert {entry.state for entry in by_id(room).values()} == {"played"}
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        responses = list(pool.map(lambda song: _request(client, room, song, GUEST), [1, 2, 3, 4] * 2))
+        responses = list(pool.map(lambda song: _request(client, room, song, HOST), [1, 2, 3, 4] * 2))
 
     assert [response.status_code for response in responses] == [201] * 8
     assert {entry.state for entry in by_id(room).values()} == {"queued"}
