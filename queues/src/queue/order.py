@@ -10,15 +10,17 @@ import datetime
 from common.auth import CurrentUser
 from fastapi import HTTPException, status
 from sqlalchemy.orm import SessionTransaction
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, func, or_, select
 
 from src.models import OPEN_STATES, ORDERED_STATES, PENDING_STATES, QueueItem, Room, RoomBan, Vote
-from src.queue.gate import Verdict
+from src.queue.gate import DOES_NOT_FIT, Verdict
 
 # temp range for positions during a renumber, so the unique check never sees a duplicate mid-flight
 TEMP_OFFSET = 1_000_000
 
 MAX_OPEN_REQUESTS = 3  # per guest in one room, the host has no limit
+MAX_REJECTED = 10  # rejected entries that a guest gets
+MAX_REJECTED_HOST = 50
 
 
 def room_or_404(session: Session, room_id: int) -> Room:
@@ -120,6 +122,7 @@ def _refuse_at_limit(session: Session, room_id: int, guest_id: str) -> None:
 def request_entry(session: Session, room_id: int, song_id: int, guest_id: str, *, is_host: bool) -> tuple[int, str | None]:
     """Id of the entry for song_id in room_id with an upvote of guest_id, and its new state, or None if the state did not change.
     A new or rejected song becomes downloading. A played song goes back to the end of the order, because it passed the gate before.
+    A request of the host for a downloading song also makes the song skip the decision model.
     409 if the song is banned, or if the guest is at the request limit.
     """
     with _transaction(session):
@@ -132,8 +135,13 @@ def request_entry(session: Session, room_id: int, song_id: int, guest_id: str, *
             entry.state = new_state
             entry.added_by = guest_id
             entry.reject_reason = None
+            entry.gate_rejected = False
+            entry.by_host = is_host
             session.add(entry)
             _renumber(session, room_id, ordered_ids(session, room_id))
+        elif is_host and entry.state == "downloading":
+            entry.by_host = True
+            session.add(entry)
         session.flush()
         entry_id = required_id(entry.id, "queue entry")
         _write_vote(session, entry_id, guest_id, 1)
@@ -146,21 +154,34 @@ def downloading_entries(session: Session) -> list[tuple[int, int, int]]:
     return [(row.room_id, required_id(row.id, "queue entry"), row.song_id) for row in rows]
 
 
-def finish_download(session: Session, room_id: int, item_id: int, verdict: Verdict) -> bool:
-    """Moves a downloading entry to the state of verdict. A queued entry gets the last place in the order.
+def description_to_check(session: Session, room_id: int, item_id: int) -> str | None:
+    """The current room description that the song of a downloading entry must fit.
 
-    False if the entry is not downloading now: the host removed it, banned the song (which deletes the entry) or deleted the room.
+    None if there is nothing to check: the description is blank, the host requested the song, or the entry is gone.
+    """
+    query = select(Room.description).join(QueueItem, col(QueueItem.room_id) == Room.id)
+    description = session.exec(query.where(QueueItem.id == item_id, Room.id == room_id, col(QueueItem.by_host).is_(False))).first()
+    return description if description and description.strip() else None
+
+
+def finish_download(session: Session, room_id: int, item_id: int, verdict: Verdict) -> str | None:
+    """Moves a downloading entry to the state of verdict, and gives the new state. A queued entry gets the last place in the order.
+
+    None if the entry is not downloading now: the host removed it, banned the song (which deletes the entry) or deleted the room.
     """
     with _transaction(session):
         _lock_room(session, room_id)
         entry = session.exec(select(QueueItem).where(QueueItem.id == item_id, QueueItem.room_id == room_id)).first()
         if entry is None or entry.state != "downloading":
-            return False
+            return None
+        if entry.by_host and verdict.reject_reason == DOES_NOT_FIT:
+            verdict = Verdict("queued")  # the host requested the song during the model call
         entry.state = verdict.state
         entry.reject_reason = verdict.reject_reason
+        entry.gate_rejected = verdict.by_gate
         session.add(entry)
         _renumber(session, room_id, ordered_ids(session, room_id))
-        return True
+        return verdict.state
 
 
 def banned(session: Session, room_id: int, song_id: int) -> bool:
@@ -244,15 +265,26 @@ def move(session: Session, room_id: int, item_id: int, position: int) -> QueueIt
         return entry
 
 
+def can_accept(entry: QueueItem) -> bool:
+    """True if the host can accept entry. A failed download has no audio file, so it cannot be accepted."""
+    return entry.state == "requested" or entry.gate_rejected
+
+
 def accept_entry(session: Session, room_id: int, item_id: int) -> QueueItem:
-    """Moves a requested entry to queued at the end of the order. 409 for each other state."""
+    """Moves a requested entry, or an entry that the gate rejected, to queued at the end of the order. 409 for each other entry.
+
+    The request limit of the guest does not apply.
+    """
     with _transaction(session):
         _lock_room(session, room_id)
         entry = entry_or_404(session, room_id, item_id)
-        if entry.state != "requested":
-            raise HTTPException(status.HTTP_409_CONFLICT, f"Entry {item_id} is {entry.state}")
+        if not can_accept(entry):
+            detail = "is rejected with no audio file. Request the song again" if entry.state == "rejected" else f"is {entry.state}"
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Entry {item_id} {detail}")
 
         entry.state = "queued"
+        entry.reject_reason = None
+        entry.gate_rejected = False
         entry.position = None
         session.add(entry)
         _renumber(session, room_id, ordered_ids(session, room_id))
@@ -435,14 +467,17 @@ def pending_of(session: Session, room_id: int) -> list[QueueItem]:
     )
 
 
-def rejected_of(session: Session, room_id: int, guest_id: str, limit: int = 10) -> list[QueueItem]:
-    """Rejected entries of room_id that guest_id requested, newest first."""
+def rejected_of(session: Session, room_id: int, guest_id: str, *, is_host: bool) -> list[QueueItem]:
+    """Rejected entries of room_id that guest_id requested, newest first. The host also gets the entries of all guests that the gate rejected."""
+    visible = QueueItem.added_by == guest_id
+    if is_host:
+        visible = or_(visible, col(QueueItem.gate_rejected))
     return list(
         session.exec(
             select(QueueItem)
-            .where(QueueItem.room_id == room_id, QueueItem.state == "rejected", QueueItem.added_by == guest_id)
+            .where(QueueItem.room_id == room_id, QueueItem.state == "rejected", visible)
             .order_by(col(QueueItem.id).desc())
-            .limit(limit)
+            .limit(MAX_REJECTED_HOST if is_host else MAX_REJECTED)
         ).all()
     )
 

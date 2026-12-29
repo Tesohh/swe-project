@@ -49,7 +49,7 @@ def test_constraints_and_indexes_match_models(empty_engine):
     src.db.migrate()
     migrated = definitions(empty_engine)
     # the names that autogenerate does not compare
-    assert {"ck_queue_state", "ck_vote_weight", "uq_room_playing"} <= migrated.keys()
+    assert {"ck_queue_state", "ck_queue_gate_rejected", "ck_vote_weight", "uq_room_playing"} <= migrated.keys()
 
     reset_schema(empty_engine)
     with empty_engine.begin() as conn:
@@ -104,7 +104,7 @@ def test_migrate_keeps_the_service_logs(empty_engine):
 
 
 def test_downgrade_of_0002_keeps_the_open_entries(empty_engine):
-    src.db.migrate()
+    command.upgrade(src.db.alembic_config(), "0002")
     with empty_engine.begin() as conn:
         conn.execute(text("INSERT INTO rooms (name, user_id) VALUES ('r', 1)"))
         for song, state in enumerate(["downloading", "rejected", "requested"], 1):
@@ -113,3 +113,17 @@ def test_downgrade_of_0002_keeps_the_open_entries(empty_engine):
     with empty_engine.connect() as conn:
         rows = conn.execute(text("SELECT song_id, state FROM queue_items ORDER BY song_id")).all()
     assert [tuple(row) for row in rows] == [(1, "requested"), (3, "requested")]
+
+
+# --- 0003, accept of rejected songs ---
+
+
+def test_upgrade_to_0003_does_not_let_the_host_accept_old_rejections(empty_engine):
+    command.upgrade(src.db.alembic_config(), "0002")
+    with empty_engine.begin() as conn:
+        conn.execute(text("INSERT INTO rooms (name, user_id) VALUES ('r', 1)"))
+        conn.execute(text("INSERT INTO queue_items (room_id, song_id, state, reject_reason) VALUES (1, 1, 'rejected', 'x'), (1, 2, 'downloading', NULL)"))
+    src.db.migrate()
+    with empty_engine.connect() as conn:
+        rows = conn.execute(text("SELECT state, reject_reason, gate_rejected, by_host FROM queue_items ORDER BY song_id")).all()
+    assert [tuple(row) for row in rows] == [("rejected", "x", False, False), ("downloading", None, False, False)]

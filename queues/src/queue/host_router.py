@@ -1,4 +1,4 @@
-"""Host side of the queue: order moves, banlist, player controls, entry removal, and the accept of songs with no tagger result."""
+"""Host side of the queue: order moves, banlist, player controls, entry removal, and the accept of songs that the gate did not accept."""
 
 from common.auth import CurrentUserDep
 from common.schemas import Status, errors
@@ -60,10 +60,11 @@ def unban_song(session: src.db.SessionDep, user: CurrentUserDep, room_id: int, s
 
 @router.put("/{room_id}/queue/temp_accept/{item_id}", responses=errors(401, 403, 404, 409, 502))
 async def temp_accept_entry(session: src.db.SessionDep, user: CurrentUserDep, room_id: int, item_id: int) -> EntryResponse:
-    """Moves a requested entry to the end of the order, host only.
+    """Moves a requested or rejected entry to the end of the order and clears its `reject_reason`, host only.
 
-    The audio gate leaves an entry in `requested` when the song has no tagger result, eg. when `inference` is down.
-    409 for an entry in any other state, eg. `downloading` or `rejected`.
+    Works for each entry with `can_accept`: a `requested` entry (the song has no tagger result, eg. when `inference` is down),
+    or a `rejected` entry that is not music or does not fit the room. The accept is valid only for this entry.
+    409 for each other entry, eg. `downloading`, or `rejected` after a failed download (there is no audio file).
     """
     owned_room(session, room_id, user)
     entry = accept_entry(session, room_id, item_id)

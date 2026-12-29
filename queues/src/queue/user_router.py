@@ -40,9 +40,12 @@ class RequestBody(BaseModel):
     query: str = Field(min_length=1, max_length=MAX_QUERY_LENGTH)  # url of the song, or search terms
 
 
-@router.get("/{room_id}/queue", dependencies=[NeedsRoomAccess], responses=errors(403, 404, 502))
-async def get_queue(session: src.db.SessionDep, guest_id: GuestDep, room_id: int) -> QueueView:
-    """The play order, the requests that wait, the rejected requests of the caller, the history, and the banlist of room_id."""
+@router.get("/{room_id}/queue", responses=errors(403, 404, 502))
+async def get_queue(session: src.db.SessionDep, guest_id: GuestDep, access: RoomAccessDep, room_id: int) -> QueueView:
+    """The play order, the requests that wait, the rejected requests, the history, and the banlist of room_id.
+
+    `rejected` has the requests of the caller. The host also gets the entries of all guests that the host can accept (`can_accept`).
+    """
     # one snapshot for all lists, or an entry that changes its state during the read could be in none of them
     session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     room_or_404(session, room_id)
@@ -50,7 +53,7 @@ async def get_queue(session: src.db.SessionDep, guest_id: GuestDep, room_id: int
     return QueueView(
         order=await build_entries(session, order_of(session, room_id), guest_id),
         pending=await build_entries(session, pending_of(session, room_id), guest_id),
-        rejected=await build_entries(session, rejected_of(session, room_id, guest_id), guest_id),
+        rejected=await build_entries(session, rejected_of(session, room_id, guest_id, is_host=access is not None and access.is_host), guest_id),
         history=await build_entries(session, history_of(session, room_id), guest_id),
         banned=[row.song_id for row in banned_songs],
     )
@@ -71,7 +74,8 @@ async def request_song(
     """Requests the song that query names, with an upvote of the caller. Does not wait for the download.
 
     A new song, or a song that was rejected before, gives a `downloading` entry. After the download the entry becomes
-    `queued` (the last place in the order), `requested` (the host decides) or `rejected` (see `reject_reason`).
+    `queued` (the last place in the order), `requested` (the host decides) or `rejected` (see `reject_reason`):
+    the download failed, the song is not music, or it does not fit the room description. The description is not checked for the host.
     A song that is already in the queue only gets the vote. A song from the history goes back to the order.
     409 if the song is banned, or if the guest is at the limit of open requests. At the limit, a request that only votes still works.
     """

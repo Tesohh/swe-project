@@ -15,8 +15,9 @@ from sqlmodel import Session
 
 import src.db
 from src.events import events
-from src.queue.gate import Verdict, audio_gate
-from src.queue.order import downloading_entries, finish_download
+from src.queue import decision
+from src.queue.gate import Verdict, audio_gate, decision_gate
+from src.queue.order import description_to_check, downloading_entries, finish_download
 from src.songs import SongsUnreachable, download_song
 
 log = logging.getLogger(__name__)
@@ -28,12 +29,32 @@ UNREACHABLE_SECONDS = 600.0  # a song is rejected when the songs service is not 
 DOWNLOAD_FAILED = "The download of the song failed. You can request it again"
 
 
-async def _verdict(song_id: int) -> Verdict:
-    """Downloads song_id and asks the gate. Waits while the songs service is not reachable, eg. at the start of the stack."""
+def _description(room_id: int, entry_id: int) -> str | None:
+    """Reads in an own session, so the model call holds no database connection."""
+    with Session(src.db.engine) as session:
+        return description_to_check(session, room_id, entry_id)
+
+
+async def _fits(room_id: int, entry_id: int, song: dict) -> bool | None:
+    """Answer of the decision model for the room of the entry. None if it is not asked, or gives no usable answer."""
+    if not decision.enabled():
+        return None
+    try:
+        description = await run_in_threadpool(_description, room_id, entry_id)
+    except Exception:
+        log.exception("cannot read the description of room %s, so song %s is accepted", room_id, song.get("id"))
+        return None
+    return None if description is None else await decision.fits_room(description, song)
+
+
+async def _verdict(room_id: int, entry_id: int, song_id: int) -> Verdict:
+    """Downloads song_id, and asks the tagger gate and then the decision model. Waits while the songs service is not reachable, eg. at the start of the stack."""
     deadline = time.monotonic() + UNREACHABLE_SECONDS
     while True:
         try:
-            return audio_gate(await download_song(song_id))
+            song = await download_song(song_id)
+            verdict = audio_gate(song)
+            return decision_gate(await _fits(room_id, entry_id, song)) if verdict.state == "queued" else verdict
         except SongsUnreachable:
             if time.monotonic() >= deadline:
                 return Verdict("rejected", DOWNLOAD_FAILED)
@@ -48,9 +69,9 @@ async def _verdict(song_id: int) -> Verdict:
 def _save(room_id: int, entry_id: int, verdict: Verdict) -> None:
     """Writes verdict in an own session, and sends the event."""
     with Session(src.db.engine) as session:
-        changed = finish_download(session, room_id, entry_id, verdict)
-    if changed:
-        events.publish(room_id, {"topic": "queue", "type": verdict.state, "entry_id": entry_id})
+        state = finish_download(session, room_id, entry_id, verdict)
+    if state is not None:
+        events.publish(room_id, {"topic": "queue", "type": state, "entry_id": entry_id})
 
 
 class Downloads:
@@ -85,7 +106,7 @@ class Downloads:
     async def _run(self, room_id: int, entry_id: int, song_id: int) -> None:
         try:
             async with self._slots:
-                verdict = await _verdict(song_id)
+                verdict = await _verdict(room_id, entry_id, song_id)
         except Exception:
             log.exception("unexpected error in the download of song %s", song_id)
             verdict = Verdict("rejected", DOWNLOAD_FAILED)

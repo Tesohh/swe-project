@@ -4,7 +4,7 @@ from common.schemas import SongPayload
 from sqlmodel import Session
 
 from src.models import QueueItem
-from src.queue.order import entry_or_404, required_id, vote_counts, votes_by_guest
+from src.queue.order import can_accept, entry_or_404, required_id, vote_counts, votes_by_guest
 from src.schemas import EntryPayload
 from src.songs import songs_by_id
 
@@ -18,6 +18,7 @@ def entry_payload(entry: QueueItem, song: dict, score: int, my_vote: int | None,
         position=entry.position,
         added_by=entry.added_by if entry.added_by == guest_id else None,  # the id is the session cookie, so no other caller gets it
         reject_reason=entry.reject_reason,
+        can_accept=can_accept(entry),
         played_at=entry.played_at.isoformat() if entry.played_at else None,
         score=score,
         my_vote=my_vote,

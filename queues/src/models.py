@@ -40,6 +40,7 @@ class QueueItem(SQLModel, table=True):
         ),
         Index("ix_queue_room_order", "room_id", "state", "position"),
         CheckConstraint(f"state IN {STATE_IN}", name="ck_queue_state"),
+        CheckConstraint("NOT gate_rejected OR state = 'rejected'", name="ck_queue_gate_rejected"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -49,8 +50,10 @@ class QueueItem(SQLModel, table=True):
     state: str = Field(default="queued", index=True)
     position: int | None = None  # only for ORDERED_STATES
     reject_reason: str | None = None  # text for the guest, only for rejected entries
+    gate_rejected: bool = False  # the gate rejected the downloaded song, so the host can accept it. False for a failed download
 
     added_by: str | None = Field(default=None, index=True)  # guest session id of the last requester. It is a secret of that guest
+    by_host: bool = False  # the host of the room requested the song, so the decision model does not check it
     played_at: datetime.datetime | None = None
 
 
