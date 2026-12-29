@@ -16,6 +16,10 @@ services:
     inference:
         profiles: ["ml"]
 
+    # the decision model is optional too, and queues does not call it here
+    decision:
+        profiles: ["ml"]
+
     adminer:
         profiles: ["tools"]
 
@@ -43,6 +47,7 @@ services:
     queues:
         environment:
             - JWT_SECRET_KEY=e2e-secret
+            - DECISION_BASE=
         depends_on:
             postgres-queues:
                 condition: service_healthy
