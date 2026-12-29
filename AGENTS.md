@@ -20,6 +20,8 @@
   - `queues`: rooms, queues, votes, and `sse` (live updates, not websocket). Postgres `postgres-queues`
     - requests and votes come from guests with no account, identified by the `guest-session` cookie (`queues/src/guest.py`). Host actions need the auth JWT
     - a request asks `/internal/songs/lookup` first, so a banned song is refused before the metadata call. `request_entry` checks the ban again and writes the entry and the vote in the room lock. The route does not wait for the download
+    - a guest can have `MAX_OPEN_REQUESTS` (`queues/src/queue/order.py`) open entries in one room: `downloading`, `requested` or `queued`, with the guest as `added_by`. The host has no limit. A request that only votes always works
+      - `check_request` checks the ban first, then the limit. It runs before the metadata call only if the lookup knows the song, and always in the room lock. A song with no known id can be in the queue too, so do not refuse it before the metadata call
     - states of an entry (`queues/src/models.py`): `downloading` -> `queued`, `requested` or `rejected`, then `playing`, `paused` and `played`. `downloading` and `requested` entries are in `pending` and have no position
     - `queues/src/queue/downloads.py` runs one task per `downloading` entry (4 parallel downloads). A task holds no database connection during the download, and writes the result in the room lock, only if the entry is still `downloading`. The service starts the tasks again after a restart. Run only one process of `queues`
     - `audio_gate` (`queues/src/queue/gate.py`) decides the next state from the tagger result: `good` -> `queued`, `not_music` -> `rejected`, no result -> `requested` (the host accepts with `temp_accept`)
@@ -59,6 +61,7 @@
   - when an API route or a page flow changes, update the e2e tests in the same change
   - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` does not run, so a song ends as `requested`. `request_ok` waits for the end of the download
   - the auth, guest and room access cookies are `Secure`, so the API test client sends them by hand (`Client` in `tests/e2e/api/conftest.py`). A request with no auth cookie gets 403, not 401
+  - a guest can have 3 open requests in one room. For more songs, use more guests or the host
   - each test makes its own users and rooms with unique names. There is no database reset between tests
 - Load tests are in `tests/load` (Locust). Run: `docker compose -f tests/load/docker-compose.yml up`. They target the local stack by default. `TARGET_HOST` and `CONFIRM_PROD=yes` select another server. See `tests/load/README.md`
   - when an API route used in a load flow changes, update `tests/load/users.py` in the same change
