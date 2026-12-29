@@ -74,8 +74,8 @@
 
   // AI Server
   node((7.7, 3.2), [*Tagger* \ (inference)], name: <tagger>, fill: white, ..box),
-  node((7.7, 4.4), [*Decision* \ llama.cpp], name: <llama>, fill: white, ..tbd),
-  node((7.7, 5.2), [Audio and text models \ (TBD)], name: <models>, fill: white, ..tbd),
+  node((7.7, 4.4), [*Decision* \ llama.cpp], name: <llama>, fill: white, ..box),
+  node((7.7, 5.2), [Kev 4B \ decision model], name: <models>, fill: white, ..box),
 
   // Frontend relations
   rel(<svelte>, <user>, [renders], side: right),
@@ -96,7 +96,7 @@
   rel(<auth>, <queues>, [deletes user data], side: right, pos: 0.5),
   rel(<songs>, <ytdlp>, [downloads with], side: left),
   rel(<songs>, <tagger>, [tags songs with], side: left),
-  rel(<queues>, <llama>, [asks decisions (later)], side: right, pos: 0.65, dash: "dashed"),
+  rel(<queues>, <llama>, [asks if a song fits], side: right, pos: 0.65),
   rel(<llama>, <models>, [runs], side: left),
 
   // Library
