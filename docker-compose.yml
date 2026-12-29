@@ -141,9 +141,16 @@ services:
             - --model
             - /models/Kev-4B-Q4_K_M-f4624b6.gguf
             - --ctx-size
-            - "4096"
+            - "2048"
             - --parallel
             - "1"
+            # a small batch needs less RAM
+            - --batch-size
+            - "128"
+            - --ubatch-size
+            - "128"
+            - --threads
+            - "4"
             - --no-ui
         environment:
             # empty = no key
