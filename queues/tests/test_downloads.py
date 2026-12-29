@@ -112,7 +112,7 @@ def types(published, room: int) -> list[str]:
 
 def test_gate_verdicts():
     assert audio_gate(tagged_song(1, "good")) == Verdict("queued")
-    assert audio_gate(tagged_song(1, "not_music")) == Verdict("rejected", NOT_MUSIC)
+    assert audio_gate(tagged_song(1, "not_music")) == Verdict("rejected", NOT_MUSIC, by_gate=True)
     assert audio_gate(fake_song(1)) == Verdict("requested")
 
 
@@ -204,7 +204,7 @@ def test_next_ends_the_last_song_during_a_download(client, room, slow):
 @pytest.mark.parametrize("state", ["downloading", "rejected"])
 def test_host_cannot_accept_or_move(client, room, services, slow, state):
     if state == "rejected":
-        answer(services, "not_music")
+        services["download"].respond(502)
     entry = start(client, room, 1)
     if state == "rejected":
         settle(client)
@@ -336,12 +336,13 @@ def test_request_of_an_open_song_only_votes(client, room, slow, published, wait)
 # --- who sees what ---
 
 
-def test_only_the_requester_sees_a_rejection(client, room, services):
+def test_only_the_requester_and_the_host_see_a_rejection(client, room, services):
     answer(services, "not_music")
     entry = add_requested(client, room, 1)
     assert [e["id"] for e in queue_of(client, room, GUEST)["rejected"]] == [entry]
     assert queue_of(client, room, OTHER)["rejected"] == []
-    assert queue_of(client, room, HOST)["rejected"] == []
+    [seen] = queue_of(client, room, HOST)["rejected"]
+    assert (seen["id"], seen["reject_reason"], seen["can_accept"], seen["added_by"]) == (entry, NOT_MUSIC, True, None)
 
 
 def test_guest_id_is_shown_only_to_its_owner(client, room):
@@ -476,5 +477,5 @@ def test_songs_down_at_the_start_rejects_nothing(services):
 
 def test_result_of_an_entry_that_is_not_downloading_changes_nothing(client, room, session):
     entry = add_requested(client, room, 1)
-    assert order_module.finish_download(session, room, entry, Verdict("queued")) is False
+    assert order_module.finish_download(session, room, entry, Verdict("queued")) is None
     assert by_id(room)[entry].state == "requested"

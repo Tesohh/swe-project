@@ -14,6 +14,9 @@ SCHEMA_DB_NAME = "queues_schema_test"  # for tests that change the schema
 
 os.environ["DATABASE_URL"] = make_url(TEST_DATABASE_URL).set(database=DB_NAME).render_as_string(hide_password=False)
 os.environ["JWT_SECRET_KEY"] = "test-secret"
+# only the tests of the decision model set these
+os.environ.pop("DECISION_BASE", None)
+os.environ.pop("DECISION_API_KEY", None)
 
 
 def _create_database(name: str) -> None:

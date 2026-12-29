@@ -43,6 +43,15 @@ def test_guest_id_is_not_shown_to_others(host, guest):
     assert host.queue(room_id)["pending"][0]["added_by"] is None
 
 
+def test_can_accept_tells_what_the_host_can_accept(host, guest):
+    # the tagger and the decision model do not run here, so no entry is rejected
+    room_id = host.create_room()
+    entry = guest.request_ok(room_id, 1)
+    assert entry["can_accept"] is True
+    assert host.accept(room_id, entry["id"])["can_accept"] is False
+    assert host.queue(room_id)["rejected"] == guest.queue(room_id)["rejected"] == []
+
+
 def test_same_song_twice_gives_same_entry(host, guest):
     room_id = host.create_room()
     assert guest.request_ok(room_id, 1)["id"] == host.request_ok(room_id, 1)["id"]

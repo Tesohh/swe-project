@@ -101,10 +101,14 @@ services:
             - JWT_SECRET_KEY=${JWT_SECRET_KEY:-KABASHISTYLE}
             - SONGS_BASE=http://songs:8000
             - AUTH_BASE=http://auth:8000
+            # empty = no decision model, see README.md
+            - DECISION_BASE=${DECISION_BASE-http://decision:8080}
+            - DECISION_API_KEY=${DECISION_API_KEY:-}
         expose:
             - "8000"
         networks:
             - app
+            - decision
         depends_on:
             - postgres-queues
 
@@ -123,6 +127,40 @@ services:
             - "8000"
         networks:
             - app
+
+    # decision model (Kev 4B). queues works without it, so nothing depends on it
+    decision:
+        restart: unless-stopped
+        image: ghcr.io/ggml-org/llama.cpp:${LLAMA_VARIANT:-server}-b13409
+        # 0 turns it off, for a machine with little RAM
+        scale: ${DECISION_REPLICAS:-1}
+        # the first start downloads the model (3 GB) to the volume. Later starts use the file, also with no network
+        command:
+            - --model-url
+            - https://huggingface.co/ggml-org/Kev-4B-GGUF/resolve/f4624b6bb7072f1bab726a622c1cad3f96030b9e/Kev-4B-Q4_K_M.gguf
+            - --model
+            - /models/Kev-4B-Q4_K_M-f4624b6.gguf
+            - --ctx-size
+            - "2048"
+            - --parallel
+            - "1"
+            # a small batch needs less RAM
+            - --batch-size
+            - "128"
+            - --ubatch-size
+            - "128"
+            - --threads
+            - "4"
+            - --no-ui
+        environment:
+            # empty = no key
+            - LLAMA_API_KEY=${DECISION_API_KEY:-}
+        volumes:
+            - decision_models:/models
+        expose:
+            - "8080"
+        networks:
+            - decision
 
     postgres-auth:
         image: postgres:16-alpine
@@ -175,6 +213,9 @@ services:
 networks:
     app:
         driver: bridge
+    # only queues can reach the decision model
+    decision:
+        driver: bridge
 
 volumes:
     caddy_data:
@@ -182,3 +223,4 @@ volumes:
     postgres_auth_data:
     postgres_songs_data:
     postgres_queues_data:
+    decision_models:

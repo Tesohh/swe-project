@@ -1,6 +1,6 @@
 # Project summary
 - this is a shared music queue app so people can vote on what plays (for live events, bars, beaches, public places)
-- the queue is manually moderated (no ai model for the moment)
+- the audio gate moderates the requests: the tagger, then the decision model. The host can accept a song that the gate rejected
 - runs on docker-compose: `caddy` (api gateway), `frontend`, the services below, `postgres`, `adminer`
 - `frontend` is a `sveltekit` app with two clients:
   - user client to add/share songs
@@ -26,12 +26,18 @@
       - `check_request` checks the ban first, then the limit. It runs before the metadata call only if the lookup knows the song, and always in the room lock. A song with no known id can be in the queue too, so do not refuse it before the metadata call
     - states of an entry (`queues/src/models.py`): `downloading` -> `queued`, `requested` or `rejected`, then `playing`, `paused` and `played`. `downloading` and `requested` entries are in `pending` and have no position
     - `queues/src/queue/downloads.py` runs one task per `downloading` entry (4 parallel downloads). A task holds no database connection during the download, and writes the result in the room lock, only if the entry is still `downloading`. The service starts the tasks again after a restart. Run only one process of `queues`
-    - `audio_gate` (`queues/src/queue/gate.py`) decides the next state from the tagger result: `good` -> `queued`, `not_music` -> `rejected`, no result -> `requested` (the host accepts with `temp_accept`)
-    - `added_by` is the session cookie of a guest. Show it only to that guest. Only the guest who requested a song sees its `rejected` entry and the `reject_reason`
+    - `audio_gate` (`queues/src/queue/gate.py`) decides the next state from the tagger result: `good` -> `queued`, `not_music` -> `rejected`, no result -> `requested`
+    - `decision_gate` (`queues/src/queue/gate.py`) then checks a `good` song against the room `description` with the decision model. The question is if the song breaks a music rule in the description, so yes (probability > 0.5) -> `rejected`, no -> `queued`. There is no "unsure"
+      - `queues/src/queue/decision.py` is the client. `decision_body` makes the text for the model. The wording of the text and of the question was measured, so do not change it with no new measurement
+      - the model is asked only if `DECISION_BASE` is set, the description is not blank, and the host did not request the song (`by_host`)
+      - a model that is down, slow or gives a wrong answer never rejects or blocks a song. The song is then `queued`, and the log shows it
+      - hold no database connection and no room lock during the model call
+    - the host accepts with `temp_accept`. `can_accept` (`queues/src/queue/order.py`) decides, and each entry payload has it: `requested` entries, and `rejected` entries with `gate_rejected`. A failed download has no audio file, so it gives 409. Never decide from the reason text
+    - `added_by` is the session cookie of a guest. Show it only to that guest, also not to the host. In the `rejected` list, a guest sees only their own entries. The host also sees the entries of all guests that the host can accept
     - each state change sends a live event. The docstring of `stream_room_events` lists all events
     - a room with a password needs access (`queues/src/access.py`). `POST /api/room/{room_id}/join` checks the password and sets the signed `room-access-<room_id>` cookie. Add `dependencies=[NeedsRoomAccess]` to each new guest route of a room. A password change makes old cookies invalid and ends open guest streams
   - `inference`: the audio tagger (torch), called by `songs`. torch is CPU-only by default. For GPU use extra `cuda` (`uv sync --extra cuda`, docker `--build-arg TORCH_VARIANT=cuda`)
-  - `decision` (`llama.cpp`) comes later
+  - `decision`: the decision model (Kev 4B, `llama.cpp` image, `POST /v1/systemone`), called only by `queues`. No own code. The image version and the model revision are pinned in `docker-compose.yml`. Settings and RAM use: `README.md` ("Decision model")
 - `caddy` is the only gateway: the frontend talks to `/api/auth`, `/api/song`, `/api/room`. Services call each other directly (e.g. `http://songs:8000`), never through `caddy`
 - a service never reads the postgres of another service. It keeps ids and asks the other service over HTTP (`/internal/...` routes, which `caddy` does not route)
 - there is one `postgres` container per service (`postgres-auth`, `postgres-songs`, `postgres-queues`), each with its own volume. `adminer` can open all three
@@ -61,7 +67,7 @@
   - run them with `./tests/e2e/run.sh` (both suites), `./tests/e2e/run.sh api` or `./tests/e2e/run.sh ui`. `KEEP=1` keeps the stack up
   - `tests/e2e/api` is a `uv` project (pytest + httpx), `tests/e2e/ui` is Playwright
   - when an API route or a page flow changes, update the e2e tests in the same change
-  - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` does not run, so a song ends as `requested`. `request_ok` waits for the end of the download
+  - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` and `decision` do not run, so a song ends as `requested`, and the tests cannot get a gate rejection (the unit tests of `queues` cover it). `request_ok` waits for the end of the download
   - the auth, guest and room access cookies are `Secure`, so the API test client sends them by hand (`Client` in `tests/e2e/api/conftest.py`). A request with no auth cookie gets 403, not 401
   - a guest can have 3 open requests in one room. For more songs, use more guests or the host
   - each test makes its own users and rooms with unique names. There is no database reset between tests
