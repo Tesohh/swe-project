@@ -14,6 +14,7 @@ import src.download
 import src.main
 from src.models import Song
 from tests.conftest import video_id, video_url
+from tests.helpers import request_song
 
 ABC = video_url("abc")
 ID = video_id("abc")
@@ -22,7 +23,7 @@ FORMS = [ABC, f"https://youtu.be/{ID}?si=x", f"https://music.youtube.com/watch?l
 
 def request(url: str = ABC):
     """A request with its own client, so that threads can call it."""
-    return TestClient(src.main.app, raise_server_exceptions=False).post("/internal/songs/from-url", json={"query": url})
+    return request_song(TestClient(src.main.app, raise_server_exceptions=False), url)
 
 
 def lookup(client, url: str):
@@ -163,12 +164,13 @@ def test_all_downloads_fail(session, slow_download):
     slow_download.fail = set(range(1, 100))
     responses = run_parallel(slow_download)
     assert [response.status_code for response in responses] == [502] * 6
-    assert session.exec(select(Song)).all() == []
+    # queue entries can refer to the row
+    assert len(session.exec(select(Song)).all()) == 1
     assert list(src.download.SONGS_DIR.iterdir()) == []
 
 
 def test_more_waiting_requests_than_database_connections(session, slow_download):
-    # the pool has 15 connections. A request that waits must not keep one, or the failed row cannot be deleted
+    # the pool has 15 connections. A request that waits must not keep one, or the other requests get none
     slow_download.fail = {1}
     codes = [response.status_code for response in run_parallel(slow_download, 25)]
     assert codes == [502] + [200] * 24

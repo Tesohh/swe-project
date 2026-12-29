@@ -9,9 +9,10 @@ class EntryPayload(BaseModel):
 
     id: int | None
     song_id: int
-    state: str  # requested, queued, playing, paused or played
-    position: int | None  # None for requested and played entries
-    added_by: str | None  # guest session id of the requester
+    state: str  # downloading, requested, queued, playing, paused, played or rejected
+    position: int | None  # only for queued, playing and paused entries
+    added_by: str | None  # guest session id of the caller if the caller requested the song, else null
+    reject_reason: str | None  # why the song was rejected, only for rejected entries
     played_at: str | None  # ISO 8601
     score: int  # sum of the votes
     my_vote: int | None  # 1, -1, or None if the caller did not vote
@@ -35,7 +36,8 @@ class QueueView(BaseModel):
     """The full queue of one room."""
 
     order: list[EntryPayload]
-    pending: list[EntryPayload]
+    pending: list[EntryPayload]  # downloading, or requested (waits for the host)
+    rejected: list[EntryPayload]  # only the requests of the caller, newest first, maximum 10
     history: list[EntryPayload]
     banned: list[int]  # ids of the banned songs
 

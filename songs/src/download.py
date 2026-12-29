@@ -12,7 +12,7 @@ import yt_dlp
 from fastapi import HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, col, delete, select
+from sqlmodel import Session, select
 
 import src.db
 from src.models import Song
@@ -42,7 +42,6 @@ _locks_guard = threading.Lock()
 MAX_DURATION_SECONDS = 30 * 60
 MAX_FILE_BYTES = 200 * 1000 * 1000
 PROBE_TIMEOUT_SECONDS = 30
-MAX_TURNS = 5
 
 TOO_LONG = f"The song is too long. The maximum is {MAX_DURATION_SECONDS // 60} minutes"
 TOO_LARGE = f"The song file is too large. The maximum is {MAX_FILE_BYTES // 1_000_000} MB"
@@ -91,10 +90,6 @@ def song_or_404(session: src.db.SessionDep, song_id: int) -> Song:
 
 class _DownloadFailed(Exception):
     """yt-dlp did not write the file for a song."""
-
-
-class _SongGone(Exception):
-    """The row was deleted, because its first download failed."""
 
 
 def _song_lock(song_id: int) -> threading.Lock:
@@ -191,11 +186,10 @@ def _download_to(url: str, song_id: int, duration: float | None = None) -> Path:
     return path
 
 
-def _locked_file(session: Session, song: Song, *, new: bool = False) -> Path:
-    """Audio file of song, downloaded when it is missing on disk. Waits for a parallel download of the same song.
+def ensure_file(session: Session, song: Song) -> Path:
+    """Audio file of song, downloaded from source_url when it is missing on disk. Waits for a parallel download of the same song.
 
-    With new, a failed download also deletes the row. This runs in the lock, so a request that waits
-    finds either the file or no row (_SongGone).
+    A failed download keeps the row, because queue entries can refer to it.
     """
     song_id, url, duration = song.id, song.source_url, song.duration
     if song_id is None:
@@ -207,32 +201,13 @@ def _locked_file(session: Session, song: Song, *, new: bool = False) -> Path:
         path = song_file(song_id)
         if path is not None:
             return path
-
-        exists = session.exec(select(Song.id).where(Song.id == song_id)).first() is not None
-        session.commit()
-        if not exists:
-            raise _SongGone
         if url is None:
-            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Song {song_id} has no source url to re-download")
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Song {song_id} has no source url to download")
         try:
             # the row can be older than the url check
             return _download_to(checked_url(url), song_id, duration)
-        except Exception as err:
-            if new:
-                session.exec(delete(Song).where(col(Song.id) == song_id))
-                session.commit()
-            if not isinstance(err, _DownloadFailed):
-                raise
-            action = "Download" if new else f"Re-download of song {song_id}"
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{action} failed: {err}") from err
-
-
-def ensure_file(session: Session, song: Song) -> Path:
-    """Audio file of a song, re-downloaded from source_url when it is missing on disk."""
-    try:
-        return _locked_file(session, song)
-    except _SongGone as err:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "The song does not exist") from err
+        except _DownloadFailed as err:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Download of song {song_id} failed: {err}") from err
 
 
 def _extract_info(url: str) -> dict:
@@ -297,47 +272,36 @@ def _read_metadata(source: Source) -> tuple[Source, dict]:
     return confirmed, info
 
 
-def _download_song(session: Session, query: str) -> tuple[Song, Path | None]:
-    """Blocking part of download_song. The path is set only for a song that still needs tags."""
-    SONGS_DIR.mkdir(parents=True, exist_ok=True)
-
+def song_from_query(session: Session, query: str) -> Song:
+    """Row of the song that query names, with no download. A new song gets a row, with query as the input it was found by."""
     source = source_of(query)
-    info = None
-    # one more turn each time that a parallel request saves or deletes the row first
-    for _ in range(MAX_TURNS):
-        song = find_song(session, source)
-        if song is None and info is None:
-            session.commit()  # gives the connection back during the network call
-            source, info = _read_metadata(source)
-            song = find_song(session, source)
-
-        new = song is None
-        if song is None:
-            song = _save_song(session, source, info or {}, query)
-            if song is None:
-                continue
-        else:
-            # the row can be older than the limits
-            _check_limits({"duration": song.duration})
-
-        try:
-            path = _locked_file(session, song, new=new)
-        except _SongGone:
-            continue
-        if new:
-            return song, path
-        # a song whose tagging failed before is tagged again, after RETRY_AFTER_SECONDS
-        return song, path if song.tagger_result_id is None and retry_due(song.id) else None
-
-    raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Download failed: other requests for this song failed")
+    song = find_song(session, source)
+    if song is None:
+        session.commit()  # gives the connection back during the network call
+        source, info = _read_metadata(source)
+        # the last search finds the row of a parallel request
+        song = find_song(session, source) or _save_song(session, source, info, query) or find_song(session, source)
+    if song is None:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Cannot save the song")
+    # the row can be older than the limits
+    _check_limits({"duration": song.duration})
+    return song
 
 
-async def download_song(session: src.db.SessionDep, query: str) -> Song:
-    """Downloads the song that query names into songs/<song id>, and stores query as the input it was found by.
-    Reuses the row if the song was already downloaded.
-    """
+def _download_song(session: Session, song_id: int) -> tuple[Song, Path | None]:
+    """Blocking part of download_song. The path is set only for a song that needs tags."""
+    song = song_or_404(session, song_id)
+    path = ensure_file(session, song)
+    # a song whose tagging failed before is tagged again, after RETRY_AFTER_SECONDS
+    needs_tags = song.tagger_result_id is None and retry_due(song_id)
+    session.commit()  # gives the connection back, because the tagger is slow
+    return song, path if needs_tags else None
+
+
+async def download_song(session: src.db.SessionDep, song_id: int) -> Song:
+    """Downloads song_id into songs/<song id> and tags it. Does only the steps that are not done yet."""
     # yt-dlp and the database block, so they run in a thread and the event loop stays free
-    song, path = await run_in_threadpool(_download_song, session, query)
+    song, path = await run_in_threadpool(_download_song, session, song_id)
     if path is not None:
         # the tagger result goes in tagger_results. If the tagger is not available, the song stays untagged
         await tag_song(session, song, path, MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))

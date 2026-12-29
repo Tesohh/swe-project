@@ -8,22 +8,21 @@ from common.auth import TOKEN_COOKIE, create_access_token
 from fastapi.testclient import TestClient
 from jose import jwt
 
-import src.main
 import src.room.router
 from src.access import ACCESS_AUDIENCE, ACCESS_MAX_AGE, RoomAccess, _fingerprint, access_cookie
 from src.events import events
 from src.models import Room
 from src.room.router import stream_room_events
 from tests.conftest import GUEST, HOST, song_url, token_for
-from tests.helpers import add_requested, create_room, host_put
+from tests.helpers import add_requested, create_room, host_put, other_client
 
 PASSWORD = "sea-shell"
 
 
 @pytest.fixture
-def guest() -> TestClient:
+def guest(client) -> TestClient:
     """A browser with no account. The cookie path starts with /api, so the tests of the cookie use that prefix."""
-    return TestClient(src.main.app, base_url="https://testserver", raise_server_exceptions=False)
+    return other_client(client)
 
 
 def join(client: TestClient, room_id: int, password: str = PASSWORD):

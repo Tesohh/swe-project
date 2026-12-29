@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
 
 import src.db
-from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, find_song, song_file, song_or_404
+from src.download import MEDIA_TYPES, SEARCH_OPTS, download_song, ensure_file, find_song, song_file, song_from_query, song_or_404
 from src.models import Song, TaggerResult
 from src.urls import source_of
 from src.ytdlp import error_text, open_ydl
@@ -144,14 +144,25 @@ def search(query: str) -> SearchResponse:
     return SearchResponse(results=results)
 
 
-class FromUrlBody(BaseModel):
+class MetadataBody(BaseModel):
     query: str = Field(min_length=1)
 
 
-@internal.post("/songs/from-url", responses=errors(400, 422, 502))
-async def song_from_url(body: FromUrlBody, session: src.db.SessionDep) -> SongEnvelope:
-    """Downloads the song that query names, or reuses it. Called by the queues service."""
-    song = await download_song(session, body.query)
+# not async: yt-dlp blocks, so the route runs in a worker thread
+@internal.post("/songs/metadata", responses=errors(400, 422, 502))
+def song_metadata(body: MetadataBody, session: src.db.SessionDep) -> SongEnvelope:
+    """Saves the song that query names, or reuses its row. Checks the limits, and downloads nothing."""
+    song = song_from_query(session, body.query)
+    return SongEnvelope(song=song_payload(song, song_file(song.id)))
+
+
+@internal.post("/songs/{song_id}/download", responses=errors(404, 422, 502))
+async def download(song_id: int, session: src.db.SessionDep) -> SongEnvelope:
+    """Downloads and tags song_id, and answers at the end. A song that is ready gets an immediate answer.
+
+    A failure keeps the row, so the call can be repeated. 422 has a detail for the guest, 502 has one for the log only.
+    """
+    song = await download_song(session, song_id)
     return SongEnvelope(song=song_payload(song, song_file(song.id)))
 
 

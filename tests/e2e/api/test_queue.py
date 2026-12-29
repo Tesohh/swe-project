@@ -27,6 +27,22 @@ def test_request_shows_song_and_user(host, guest):
     assert queue["order"] == []
 
 
+def test_request_answers_before_the_download_ends(host, guest):
+    room_id = host.create_room()
+    response = guest.request(room_id, 1)
+    assert response.status_code == 201, response.text
+    entry = response.json()["entry"]
+    assert (entry["state"], entry["position"], entry["score"]) == ("downloading", None, 1)
+    assert guest.wait_downloaded(room_id, entry["id"])["state"] == "requested"
+
+
+def test_guest_id_is_not_shown_to_others(host, guest):
+    room_id = host.create_room()
+    guest.request_ok(room_id, 1)
+    assert guest.queue(room_id)["pending"][0]["added_by"] == guest.guest_id
+    assert host.queue(room_id)["pending"][0]["added_by"] is None
+
+
 def test_same_song_twice_gives_same_entry(host, guest):
     room_id = host.create_room()
     assert guest.request_ok(room_id, 1)["id"] == host.request_ok(room_id, 1)["id"]

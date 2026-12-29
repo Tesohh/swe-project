@@ -8,6 +8,7 @@ from sqlmodel import select
 from src.models import Song
 from src.ytdlp import BOT_CHECK, open_ydl
 from tests.conftest import video_url
+from tests.helpers import request_song
 
 RealYDL = yt_dlp.YoutubeDL
 ABC = video_url("abc")
@@ -16,7 +17,7 @@ BOT_ERROR = yt_dlp.utils.DownloadError("ERROR: [youtube] abc: Sign in to confirm
 
 
 def request(client):
-    return client.post("/internal/songs/from-url", json={"query": ABC})
+    return request_song(client, ABC)
 
 
 @pytest.fixture
@@ -121,14 +122,13 @@ def test_bot_check_on_metadata_is_400(client, session, ydl, monkeypatch):
     assert session.exec(select(Song)).all() == []
 
 
-def test_bot_check_on_download_is_502(client, session, ydl, monkeypatch):
+def test_bot_check_on_download_is_502(client, ydl, monkeypatch):
     def fail(self, urls):
         raise BOT_ERROR
 
     monkeypatch.setattr(ydl, "download", fail)
     response = request(client)
-    assert (response.status_code, response.json()["detail"]) == (502, f"Download failed: {BOT_CHECK}")
-    assert session.exec(select(Song)).all() == []
+    assert (response.status_code, response.json()["detail"]) == (502, f"Download of song 1 failed: {BOT_CHECK}")
 
 
 def test_bot_check_on_search_is_502(client, ydl):

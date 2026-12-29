@@ -90,11 +90,16 @@ def token_for(user_id: int) -> str:
     return create_access_token({"sub": str(user_id)})
 
 
-@pytest.fixture
-def client() -> TestClient:
-    # https, because the auth cookie is secure. No "with", so the lifespan does not run.
-    # A server error becomes a 500 response, as a real client sees it
+def new_client() -> TestClient:
+    # https, because the auth cookie is secure. A server error becomes a 500 response, as a real client sees it
     return TestClient(src.main.app, base_url="https://testserver", raise_server_exceptions=False)
+
+
+@pytest.fixture
+def client(services):
+    """Client of a started app. The download tasks need the lifespan and one event loop for all requests."""
+    with new_client() as client:
+        yield client
 
 
 @pytest.fixture
@@ -137,9 +142,14 @@ def fake_song(song_id: int) -> dict:
     }
 
 
+def tagged_song(song_id: int, quality: str) -> dict:
+    result = {"p_music": 0.9, "quality": quality, "genres": {}, "moods": {}, "energy": 0.5, "windows": 6}
+    return fake_song(song_id) | {"tagger_result": result}
+
+
 @pytest.fixture
 def services():
-    """Mocks songs. A request for song_url(n) gives song n. The lookup knows a song after its first download."""
+    """Mocks songs. A request for song_url(n) gives song n. The lookup knows a song after its metadata call. The songs have no tagger result."""
     import json
 
     import httpx
@@ -150,10 +160,13 @@ def services():
     def song_id_of(query: str) -> int:
         return int(query.rsplit("=", 1)[1])
 
-    def from_url(request: httpx.Request) -> httpx.Response:
+    def metadata(request: httpx.Request) -> httpx.Response:
         song_id = song_id_of(json.loads(request.content)["query"])
         known.add(song_id)
         return httpx.Response(200, json={"song": fake_song(song_id)})
+
+    def download(request: httpx.Request, song_id: str) -> httpx.Response:
+        return httpx.Response(200, json={"song": fake_song(int(song_id))})
 
     def lookup(request: httpx.Request) -> httpx.Response:
         song_id = song_id_of(request.url.params["query"])
@@ -164,7 +177,8 @@ def services():
         return httpx.Response(200, json={"songs": [fake_song(i) for i in ids]})
 
     with respx.mock(assert_all_called=False) as router:
-        router.post(f"{SONGS}/internal/songs/from-url", name="from_url").mock(side_effect=from_url)
+        router.post(f"{SONGS}/internal/songs/metadata", name="metadata").mock(side_effect=metadata)
+        router.post(url__regex=rf"^{SONGS}/internal/songs/(?P<song_id>\d+)/download$", name="download").mock(side_effect=download)
         router.get(f"{SONGS}/internal/songs/lookup", name="lookup").mock(side_effect=lookup)
         router.get(f"{SONGS}/internal/songs", name="by_ids").mock(side_effect=by_ids)
         yield router

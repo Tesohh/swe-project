@@ -98,3 +98,18 @@ def test_migrate_keeps_the_service_logs(empty_engine):
     src.db.migrate()
     assert not log.disabled
     assert (root.level, root.handlers) == before
+
+
+# --- 0002, new states ---
+
+
+def test_downgrade_of_0002_keeps_the_open_entries(empty_engine):
+    src.db.migrate()
+    with empty_engine.begin() as conn:
+        conn.execute(text("INSERT INTO rooms (name, user_id) VALUES ('r', 1)"))
+        for song, state in enumerate(["downloading", "rejected", "requested"], 1):
+            conn.execute(text("INSERT INTO queue_items (room_id, song_id, state) VALUES (1, :song, :state)"), {"song": song, "state": state})
+    command.downgrade(src.db.alembic_config(), "0001")
+    with empty_engine.connect() as conn:
+        rows = conn.execute(text("SELECT song_id, state FROM queue_items ORDER BY song_id")).all()
+    assert [tuple(row) for row in rows] == [(1, "requested"), (3, "requested")]

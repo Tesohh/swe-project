@@ -4,6 +4,7 @@ Both cookies are Secure, so a normal cookie jar does not send them back over htt
 The same code works for a Locust user (stats on) and for the setup code (plain requests, stats off).
 """
 
+import time
 import uuid
 from http.cookiejar import DefaultCookiePolicy
 
@@ -12,6 +13,7 @@ import requests
 from lib import config
 
 TIMEOUT = (10, 60)
+DOWNLOAD_SECONDS = 120
 
 
 def unique(prefix: str) -> str:
@@ -90,6 +92,27 @@ class Api:
 
     def request_song(self, room_id: int, url: str) -> requests.Response:
         return self.call("POST", f"/api/room/{room_id}/queue/request", name="/api/room/[id]/queue/request", ok=(201,), json={"query": url})
+
+    def wait_downloaded(self, room_id: int, entry_id: int) -> str:
+        """State of an entry after its download, or "gone" if it is not in the queue."""
+        deadline = time.monotonic() + DOWNLOAD_SECONDS
+        while time.monotonic() < deadline:
+            response = self.call("GET", f"/api/room/{room_id}/queue", name="/api/room/[id]/queue (wait for download)")
+            if response.ok:
+                queue = response.json()
+                states = {entry["id"]: entry["state"] for entry in queue["order"] + queue["pending"] + queue["rejected"]}
+                state = states.get(entry_id, "gone")
+                if state != "downloading":
+                    return state
+            time.sleep(0.5)
+        return "downloading"
+
+    def add_to_order(self, room_id: int, entry_id: int) -> str:
+        """Waits for the download, and accepts the song if it has no tagger result. Gives the state before the accept."""
+        state = self.wait_downloaded(room_id, entry_id)
+        if state == "requested":
+            self.accept(room_id, entry_id)
+        return state
 
     def accept(self, room_id: int, entry_id: int) -> requests.Response:
         return self.call("PUT", f"/api/room/{room_id}/queue/temp_accept/{entry_id}", name="/api/room/[id]/queue/temp_accept/[id]")

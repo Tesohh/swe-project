@@ -6,7 +6,7 @@ Locust sends many callers through the `caddy` gateway. The flows come from `test
 |---|---|
 | `GuestVoter` | guest with no account: reads the queue, requests songs, votes and unvotes |
 | `ScreenViewer` | holds an SSE stream. `vote -> voted event` is the latency from a vote to the event |
-| `Host` | signs up, creates a room, accepts, next, toggle, move, ban, remove, deletes the room |
+| `Host` | signs up, creates a room, requests songs and waits for each download (`GET queue`), accepts, next, toggle, move, ban, remove, deletes the room |
 | `Player` | song info, whole stream, `Range` stream |
 | `AuthBurst` | signup, login, logout, delete (bcrypt uses much CPU) |
 

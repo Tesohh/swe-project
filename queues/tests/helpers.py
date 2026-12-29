@@ -1,5 +1,7 @@
 """Actions and checks that many queue tests share."""
 
+import asyncio
+
 from common.auth import TOKEN_COOKIE
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -7,7 +9,8 @@ from sqlmodel import Session, select
 import src.db
 from src.guest import GUEST_COOKIE
 from src.models import QueueItem
-from tests.conftest import GUEST, HOST, song_url, token_for
+from src.queue.downloads import downloads
+from tests.conftest import GUEST, HOST, new_client, song_url, token_for
 
 
 def guest_id_of(user_id: int) -> str:
@@ -33,9 +36,28 @@ def request_song(client: TestClient, room_id: int, song_id: int, user: int = GUE
     return client.post(f"/room/{room_id}/queue/request", json={"query": song_url(song_id)})
 
 
+def settle(client: TestClient) -> None:
+    """Waits until no download task runs."""
+
+    async def wait() -> None:
+        while downloads._tasks:
+            await asyncio.wait(list(downloads._tasks), timeout=20)
+
+    client.portal.call(wait)
+
+
+def other_client(client: TestClient) -> TestClient:
+    """A second browser, on the event loop of client."""
+    other = new_client()
+    other.portal = client.portal
+    return other
+
+
 def add_requested(client: TestClient, room_id: int, song_id: int, user: int = GUEST) -> int:
+    """Requests song_id and waits for its download. The song has no tagger result, so the entry is then requested."""
     response = request_song(client, room_id, song_id, user)
     assert response.status_code == 201, response.text
+    settle(client)
     return response.json()["entry"]["id"]
 
 
@@ -75,5 +97,5 @@ def check_invariants(room_id: int) -> None:
     assert positions == list(range(len(ordered))), f"positions not dense: {[(e.id, e.state, e.position) for e in rows]}"
     assert len([e for e in rows if e.state in ("playing", "paused")]) <= 1
     for e in rows:
-        if e.state in ("requested", "played"):
+        if e not in ordered:
             assert e.position is None, f"entry {e.id} is {e.state} with position {e.position}"

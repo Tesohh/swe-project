@@ -12,12 +12,19 @@
     - each new song is tagged one time by `inference`. The result is a `TaggerResult` row (`songs/src/models.py`), `Song.tagger_result_id` is null until then. Other services get the embeddings from `/internal/songs/embeddings`
     - `songs/src/urls.py` checks each url before `yt-dlp` gets it: YouTube hosts only. `SONG_EXTRA_HOSTS` (comma list) adds hosts, only for tests
     - one song row per video: `source_of` (`songs/src/urls.py`) gives the identity of a url, `source` + `source_id` (unique). `source_url` is the standard url form, `found_by` is what the guest typed. For another host the url is the id
-    - the lock of a song (`_song_lock`, in the process) covers the download and the delete of the row after a failed first download. A parallel request waits for it
-    - `songs/src/download.py` limits a song to 30 minutes and 200 MB, and refuses streams, playlists and clips (422). The checks run on the metadata, during the download and on the file
+    - `queues` adds a song in two calls: `POST /internal/songs/metadata` checks the metadata and saves the row, `POST /internal/songs/{song_id}/download` downloads and tags it
+    - never delete a song row after a failed download. Queue entries refer to it, and `queues` answers 502 for the full queue if a song is missing. A later request uses the row again
+    - the lock of a song (`_song_lock`, in the process) covers the download. A parallel request waits for it
+    - `songs/src/download.py` limits a song to 30 minutes and 200 MB, and refuses streams, playlists and clips (422). The checks run on the metadata, during the download and on the file. A guest sees the detail of a 422, so do not put internal data in it
     - open `yt-dlp` only with `open_ydl` (`songs/src/ytdlp.py`). It adds the optional YouTube cookies from `YTDLP_COOKIES_FILE` (see `README.md`). Never log or return cookie data
   - `queues`: rooms, queues, votes, and `sse` (live updates, not websocket). Postgres `postgres-queues`
     - requests and votes come from guests with no account, identified by the `guest-session` cookie (`queues/src/guest.py`). Host actions need the auth JWT
-    - a request asks `/internal/songs/lookup` first, so a banned song is refused before the download. `request_entry` checks the ban again and writes the entry and the vote in the room lock
+    - a request asks `/internal/songs/lookup` first, so a banned song is refused before the metadata call. `request_entry` checks the ban again and writes the entry and the vote in the room lock. The route does not wait for the download
+    - states of an entry (`queues/src/models.py`): `downloading` -> `queued`, `requested` or `rejected`, then `playing`, `paused` and `played`. `downloading` and `requested` entries are in `pending` and have no position
+    - `queues/src/queue/downloads.py` runs one task per `downloading` entry (4 parallel downloads). A task holds no database connection during the download, and writes the result in the room lock, only if the entry is still `downloading`. The service starts the tasks again after a restart. Run only one process of `queues`
+    - `audio_gate` (`queues/src/queue/gate.py`) decides the next state from the tagger result: `good` -> `queued`, `not_music` -> `rejected`, no result -> `requested` (the host accepts with `temp_accept`)
+    - `added_by` is the session cookie of a guest. Show it only to that guest. Only the guest who requested a song sees its `rejected` entry and the `reject_reason`
+    - each state change sends a live event. The docstring of `stream_room_events` lists all events
     - a room with a password needs access (`queues/src/access.py`). `POST /api/room/{room_id}/join` checks the password and sets the signed `room-access-<room_id>` cookie. Add `dependencies=[NeedsRoomAccess]` to each new guest route of a room. A password change makes old cookies invalid and ends open guest streams
   - `inference`: the audio tagger (torch), called by `songs`. torch is CPU-only by default. For GPU use extra `cuda` (`uv sync --extra cuda`, docker `--build-arg TORCH_VARIANT=cuda`)
   - `decision` (`llama.cpp`) comes later
@@ -50,7 +57,7 @@
   - run them with `./tests/e2e/run.sh` (both suites), `./tests/e2e/run.sh api` or `./tests/e2e/run.sh ui`. `KEEP=1` keeps the stack up
   - `tests/e2e/api` is a `uv` project (pytest + httpx), `tests/e2e/ui` is Playwright
   - when an API route or a page flow changes, update the e2e tests in the same change
-  - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` does not run
+  - songs come from the `media` container (`http://media/tone-<n>.mp3`), never from YouTube. `inference` does not run, so a song ends as `requested`. `request_ok` waits for the end of the download
   - the auth, guest and room access cookies are `Secure`, so the API test client sends them by hand (`Client` in `tests/e2e/api/conftest.py`). A request with no auth cookie gets 403, not 401
   - each test makes its own users and rooms with unique names. There is no database reset between tests
 - Load tests are in `tests/load` (Locust). Run: `docker compose -f tests/load/docker-compose.yml up`. They target the local stack by default. `TARGET_HOST` and `CONFIRM_PROD=yes` select another server. See `tests/load/README.md`
