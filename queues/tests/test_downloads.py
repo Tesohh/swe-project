@@ -216,7 +216,7 @@ def test_host_cannot_accept_or_move(client, room, services, slow, state):
 def test_parallel_downloads_have_a_limit(client, room, slow):
     songs = range(1, module.MAX_DOWNLOADS + 3)
     for song in songs:
-        start(client, room, song)
+        start(client, room, song, HOST)
     wait_until(lambda: len(slow.started) == module.MAX_DOWNLOADS)
     slow.finish(1)
     wait_until(lambda: len(order(room)) == 1)
@@ -428,7 +428,7 @@ def test_parallel_requests_in_two_rooms(client, room, slow):
 def test_parallel_results_keep_dense_order(client, room, slow):
     songs = range(1, 9)
     for song in songs:
-        start(client, room, song)
+        start(client, room, song, HOST)
     slow.finish(*songs)
     settle(client)
     assert len(order(room)) == len(songs)

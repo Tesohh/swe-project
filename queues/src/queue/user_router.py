@@ -8,17 +8,17 @@ from pydantic import BaseModel, Field
 from sqlmodel import select
 
 import src.db
-from src.access import NeedsRoomAccess
+from src.access import NeedsRoomAccess, RoomAccessDep
 from src.events import events
 from src.guest import GuestDep
 from src.models import RoomBan
 from src.queue.downloads import downloads
 from src.queue.order import (
+    check_request,
     clear_vote,
     history_of,
     order_of,
     pending_of,
-    refuse_banned,
     rejected_of,
     request_entry,
     required_id,
@@ -59,12 +59,12 @@ async def get_queue(session: src.db.SessionDep, guest_id: GuestDep, room_id: int
 @router.post(
     "/{room_id}/queue/request",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[NeedsRoomAccess],
     responses=errors(400, 403, 404, 409, 422, 502),
 )
 async def request_song(
     session: src.db.SessionDep,
     guest_id: GuestDep,
+    access: RoomAccessDep,
     room_id: int,
     body: RequestBody,
 ) -> EntryResponse:
@@ -73,18 +73,21 @@ async def request_song(
     A new song, or a song that was rejected before, gives a `downloading` entry. After the download the entry becomes
     `queued` (the last place in the order), `requested` (the host decides) or `rejected` (see `reject_reason`).
     A song that is already in the queue only gets the vote. A song from the history goes back to the order.
+    409 if the song is banned, or if the guest is at the limit of open requests. At the limit, a request that only votes still works.
     """
     room_or_404(session, room_id)
+    is_host = access is not None and access.is_host
     session.commit()  # gives the connection back to the pool, because the metadata call can be long
     known_id = await known_song_id(body.query)
     if known_id is not None:
-        # before the metadata call. request_entry checks again, because the host can ban the song during the call
-        refuse_banned(session, room_id, known_id)
+        # before the metadata call. request_entry checks again, because the room can change during the call
+        # a song with no known id can be in the queue too, so only request_entry can check it
+        check_request(session, room_id, known_id, guest_id, is_host=is_host)
         session.commit()
     song = await song_metadata(body.query)
     song_id = required_id(song["id"], "song")
 
-    entry_id, new_state = request_entry(session, room_id, song_id, guest_id)
+    entry_id, new_state = request_entry(session, room_id, song_id, guest_id, is_host=is_host)
     if new_state is None:
         events.publish(room_id, {"topic": "queue", "type": "voted", "entry_id": entry_id, "weight": 1})
     else:

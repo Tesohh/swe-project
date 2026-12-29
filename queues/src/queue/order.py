@@ -12,11 +12,13 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, func, select
 
-from src.models import ORDERED_STATES, PENDING_STATES, QueueItem, Room, RoomBan, Vote
+from src.models import OPEN_STATES, ORDERED_STATES, PENDING_STATES, QueueItem, Room, RoomBan, Vote
 from src.queue.gate import Verdict
 
 # temp range for positions during a renumber, so the unique check never sees a duplicate mid-flight
 TEMP_OFFSET = 1_000_000
+
+MAX_OPEN_REQUESTS = 3  # per guest in one room, the host has no limit
 
 
 def room_or_404(session: Session, room_id: int) -> Room:
@@ -91,21 +93,41 @@ def _renumber(session: Session, room_id: int, ids: list[int]) -> None:
             session.add(entry)
 
 
-def request_entry(session: Session, room_id: int, song_id: int, guest_id: str) -> tuple[int, str | None]:
+def check_request(session: Session, room_id: int, song_id: int, guest_id: str, *, is_host: bool) -> tuple[QueueItem | None, str | None]:
+    """The entry of song_id in room_id, and the state that a request gives it, or None if a request only adds a vote.
+    409 if the song is banned, or if the request makes one more open entry and guest_id is at the limit.
+    """
+    refuse_banned(session, room_id, song_id)
+    entry = session.exec(select(QueueItem).where(QueueItem.room_id == room_id, QueueItem.song_id == song_id)).first()
+    new_state = "downloading" if entry is None else {"rejected": "downloading", "played": "queued"}.get(entry.state)
+    if new_state is not None and not is_host:
+        _refuse_at_limit(session, room_id, guest_id)
+    return entry, new_state
+
+
+def _refuse_at_limit(session: Session, room_id: int, guest_id: str) -> None:
+    """409 if guest_id has MAX_OPEN_REQUESTS open entries in room_id."""
+    count = session.scalar(
+        select(func.count()).where(QueueItem.room_id == room_id, QueueItem.added_by == guest_id, col(QueueItem.state).in_(OPEN_STATES))
+    )
+    if (count or 0) >= MAX_OPEN_REQUESTS:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"You already have {MAX_OPEN_REQUESTS} open requests in this room, which is the limit. Wait until one of your songs plays",
+        )
+
+
+def request_entry(session: Session, room_id: int, song_id: int, guest_id: str, *, is_host: bool) -> tuple[int, str | None]:
     """Id of the entry for song_id in room_id with an upvote of guest_id, and its new state, or None if the state did not change.
     A new or rejected song becomes downloading. A played song goes back to the end of the order, because it passed the gate before.
-    409 if the song is banned.
+    409 if the song is banned, or if the guest is at the request limit.
     """
     with _transaction(session):
         _lock_room(session, room_id)
         room_or_404(session, room_id)  # the host can delete the room during the metadata call
-        refuse_banned(session, room_id, song_id)
-        entry = session.exec(select(QueueItem).where(QueueItem.room_id == room_id, QueueItem.song_id == song_id)).first()
+        entry, new_state = check_request(session, room_id, song_id, guest_id, is_host=is_host)
         if entry is None:
-            entry = QueueItem(room_id=room_id, song_id=song_id, state="downloading")
-            new_state = "downloading"
-        else:
-            new_state = {"rejected": "downloading", "played": "queued"}.get(entry.state)
+            entry = QueueItem(room_id=room_id, song_id=song_id)
         if new_state is not None:
             entry.state = new_state
             entry.added_by = guest_id
