@@ -48,6 +48,28 @@ def test_same_song_twice_gives_same_entry(host, guest):
     assert guest.request_ok(room_id, 1)["id"] == host.request_ok(room_id, 1)["id"]
 
 
+def test_guest_has_a_limit_of_open_requests(host, guest):
+    room_id, ids = queued_room(host, guest, [1, 2, 3])
+    # another url is another song
+    path, body = f"/api/room/{room_id}/queue/request", {"query": f"{media_url(1)}?song=4"}
+
+    response = guest.client.post(path, json=body)
+    assert response.status_code == 409
+    assert "3 open requests" in response.json()["detail"]
+    # a vote needs no slot
+    assert guest.request(room_id, 1).status_code == 201
+
+    assert host.client.delete(f"/api/room/{room_id}/queue/item/{ids[0]}").status_code == 200
+    response = guest.client.post(path, json=body)
+    assert response.status_code == 201, response.text
+
+
+def test_host_has_no_limit_of_open_requests(host):
+    room_id, _ = queued_room(host, host, [1, 2, 3])
+    response = host.client.post(f"/api/room/{room_id}/queue/request", json={"query": f"{media_url(1)}?song=4"})
+    assert response.status_code == 201, response.text
+
+
 def test_request_in_missing_room_is_404(guest):
     assert guest.request(999999999, 1).status_code == 404
 

@@ -37,7 +37,8 @@ class GuestVoter(LoadUser):
     @task(2)
     def request_song(self) -> None:
         url = random.choice(config.SONG_URLS)
-        response = self.api.request_song(self.room.id, url)
+        # 409: the guest is at the limit of open requests. This needs more SONG_URLS than POOL_QUEUE_SIZE
+        response = self.api.request_song(self.room.id, url, ok=(201, 409))
         if response.status_code == 201:
             self.entry_ids.append(response.json()["entry"]["id"])
 
